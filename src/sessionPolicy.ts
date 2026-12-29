@@ -1,0 +1,54 @@
+/**
+ * How long people stay signed in. All of it is SETTINGS (environment), with the operator's current values as defaults, so the numbers can be tightened
+ * without a release. Staff = moderators and admins.
+ *
+ *   STAFF_IDLE_HOURS      24    signed out after this long without activity
+ *   STAFF_ABSOLUTE_DAYS   7     FIXED from the sign-in that proved the second factor; activity never extends it. Also the cap of a staff refresh-token
+ *                               family and of single sign-on into other apps (they must sign in again, second step included)
+ *   STAFF_MAX_BROWSERS    3     the next sign-in ends the oldest
+ *   USER_IDLE_DAYS        30    students and teachers: signed out after this long without activity
+ *   USER_ABSOLUTE_DAYS    365   the longest a student's portal cookie lives (the operator may want 90 before launch)
+ *   USER_MAX_BROWSERS     4
+ */
+export interface SessionPolicy {
+  staffIdleHours: number;
+  staffAbsoluteDays: number;
+  staffMaxBrowsers: number;
+  userIdleDays: number;
+  userAbsoluteDays: number;
+  userMaxBrowsers: number;
+}
+
+export const DEFAULT_SESSIONS: SessionPolicy = { staffIdleHours: 24, staffAbsoluteDays: 7, staffMaxBrowsers: 3, userIdleDays: 30, userAbsoluteDays: 365, userMaxBrowsers: 4 };
+
+const RANGES: Record<keyof SessionPolicy, [name: string, min: number, max: number]> = {
+  staffIdleHours: ['STAFF_IDLE_HOURS', 1, 168],
+  staffAbsoluteDays: ['STAFF_ABSOLUTE_DAYS', 1, 30],
+  staffMaxBrowsers: ['STAFF_MAX_BROWSERS', 1, 10],
+  userIdleDays: ['USER_IDLE_DAYS', 1, 365],
+  userAbsoluteDays: ['USER_ABSOLUTE_DAYS', 1, 730],
+  userMaxBrowsers: ['USER_MAX_BROWSERS', 1, 20],
+};
+
+/** Empty or unset = the default (compose passes unset settings as empty strings). A value that is not a whole number in range stops the start: a typo must not silently loosen a limit. */
+export function parseSessionPolicy(env: NodeJS.ProcessEnv): SessionPolicy {
+  const out = { ...DEFAULT_SESSIONS };
+  for (const key of Object.keys(RANGES) as (keyof SessionPolicy)[]) {
+    const [name, min, max] = RANGES[key];
+    const raw = env[name]?.trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < min || n > max) throw new Error(`${name} must be a whole number from ${min} to ${max}`);
+    out[key] = n;
+  }
+  if (out.userIdleDays > out.userAbsoluteDays) throw new Error('USER_IDLE_DAYS cannot be longer than USER_ABSOLUTE_DAYS');
+  if (out.staffIdleHours > out.staffAbsoluteDays * 24) throw new Error('STAFF_IDLE_HOURS cannot be longer than STAFF_ABSOLUTE_DAYS');
+  return out;
+}
+
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+/** Idle and absolute lifetimes in seconds for the portal session of a person. */
+export const lifetimesOf = (p: SessionPolicy, staff: boolean): { idle: number; abs: number } =>
+  staff ? { idle: p.staffIdleHours * HOUR, abs: p.staffAbsoluteDays * DAY } : { idle: p.userIdleDays * DAY, abs: p.userAbsoluteDays * DAY };
+export const maxSessionsOf = (p: SessionPolicy, staff: boolean): number => (staff ? p.staffMaxBrowsers : p.userMaxBrowsers);

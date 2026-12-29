@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Home · Crispr One</title><style>
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+body{margin:0}
+@keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.pg{animation:pageIn 400ms cubic-bezier(.2,.7,.2,1) both}
+@media (prefers-reduced-motion: reduce){.pg{animation-duration:160ms}}
+a{color:#137A69}a:hover{color:#0F5F52}
+
+.shell{min-height:100vh;display:flex;flex-direction:column}
+a[aria-disabled="true"]{pointer-events:none;cursor:default}</style></head><body><div class="shell"><div style="flex: 1; box-sizing: border-box; background: #FFFFFF; color: #2B2B2B; font-family: 'Montserrat', Helvetica, Arial, sans-serif; display: flex; flex-direction: column">{{{topbar}}}<div class="pg" style="width: 100%; max-width: 1280px; box-sizing: border-box; margin: 0 auto; padding: 48px 40px; display: flex; flex-direction: column; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 700; color: #4A4A4A">Welcome back, {{name}}</h1>
+      <p style="margin: 0; font-size: 16px; line-height: 26px; color: #5B6363">Pick a service, or check your tokens.</p>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+      <div style="flex: 999 1 600px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px">
+        <sc-for list="{{tiles}}" as="t"><a href="{{t.href}}"{{{t.attrs}}} style="display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px; text-decoration: none; color: #2B2B2B; min-height: 176px; box-sizing: border-box">
+          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
+            <div style="width: 48px; height: 48px; box-sizing: border-box; border: 1px solid #E3E6E6; border-radius: 12px; display: flex; align-items: center; justify-content: center">{{{t.icon}}}</div>
+            <sc-if value="{{t.soon}}"><span style="font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid #E3E6E6; color: #5B6363">Coming soon</span></sc-if>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <div style="font-weight: 700; font-size: 16px; color: #4A4A4A">{{t.name}}</div>
+            <div style="font-size: 14px; line-height: 22px; color: #5B6363">{{t.description}}</div>
+          </div>
+        </a></sc-for>
+      </div>
+      <div style="flex: 1 1 320px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #F6F8F8; border: 1px solid #E3E6E6; border-radius: 12px">
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <div style="font-size: 12px; color: #5B6363; font-weight: 600">{{tokensTitle}}</div>
+          <div style="font-size: 48px; font-weight: 800; line-height: 1; color: #4A4A4A">{{balanceText}}</div>
+        </div>
+        <div aria-hidden="true" style="display: flex; align-items: center"><div style="width: 8px; height: 8px; border-radius: 50%; background: #4A4A4A; flex: none"></div><div style="flex: 1; height: 2px; background: #4A4A4A"></div><div style="width: 8px; height: 8px; border-radius: 50%; background: #4A4A4A; flex: none"></div></div>
+        <div style="display: flex; flex-direction: column; gap: 16px">
+          <div style="font-size: 14px; font-weight: 700; color: #4A4A4A">Recent activity</div><sc-if value="{{noRecent}}"><div style="font-size: 14px; line-height: 22px; color: #5B6363">{{noRecentText}}</div></sc-if>
+          <sc-for list="{{recent}}" as="r">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px">
+              <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
+                <div style="font-size: 14px; font-weight: 600">{{r.reason}}</div>
+                <div style="font-size: 12px; color: #5B6363">{{r.app}} · {{r.when}}</div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{r.color}}"></span>{{r.amount}}</div>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{showTokens}}"><a href="/tokens" style="color: #137A69; text-decoration: underline; text-underline-offset: 4px; font-size: 14px; font-weight: 600">View full history →</a></sc-if>
+      </div>
+    </div>
+  </div>
+</div>
+{{{footer}}}</div></body></html>

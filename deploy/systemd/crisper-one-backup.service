@@ -1,0 +1,12 @@
+[Unit]
+Description=Crispr One nightly backup (databases and profile photos)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=crispr
+WorkingDirectory=/srv/apps/crisper-one/deploy
+ExecStart=/bin/bash -c './backup-db.sh && ./backup-photos.sh'
+Nice=19
+IOSchedulingClass=idle

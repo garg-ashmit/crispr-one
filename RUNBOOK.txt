@@ -1,0 +1,140 @@
+CRISPER ONE RUNBOOK
+===================
+Where things are:  README.md (overview)   docs/RELEASES.md (the pipeline)   docs/INTEGRATION.md (connecting an app)
+                   docs/THREAT_MODEL.md   docs/DATA_MODEL.md
+
+LOCAL DEVELOPMENT
+  Tests need Postgres 17, Valkey and (optionally) RabbitMQ:
+    podman run -d --name c1-test-pg -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17.12-alpine
+    podman run -d --name c1-test-vk -p 63799:6379 valkey/valkey:8.1.13-alpine
+    podman run -d --name c1-test-mq -e RABBITMQ_DEFAULT_USER=test -e RABBITMQ_DEFAULT_PASS=test -p 56729:5672 rabbitmq:4.4.2-alpine@sha256:8080b109cf21c965a4bc0015e93b1b64c07f435b1586a959990f7de742934b43
+    (Apps create NOTHING on a real broker: for tests the two switches AMQP_SELF_CREATE=1 / INBOX_SELF_CREATE=1 make the objects, localhost issuer only.)
+  npm test          (TEST_PG_URL, TEST_VALKEY_URL and TEST_AMQP_URL override the defaults; without TEST_AMQP_URL the broker test is skipped)
+  npm run typecheck
+  Look at the UI:   npx tsx tools/dev-server.ts   then http://localhost:18082 (dummy users)
+  Refine the design: python3 tools/import-design.py <your design export>.html   (the export itself is not in this repository; rewrites design/templates and design/assets)
+
+A DEVELOPMENT COPY ON A SERVER
+  deploy/docker-compose.yml is an isolated compose project "crisper-one". Keep a development copy reachable only from the server and through an SSH tunnel:
+    ssh -L 18080:127.0.0.1:18080 deploy@192.0.2.84      then  http://localhost:18080   (issuer http://localhost:18080)
+  Listeners: 127.0.0.1:18080 public (pages, OIDC), 127.0.0.1:18081 internal (ledger API, /metrics). Expose the first one only behind your own TLS proxy (deploy/nginx/ has an example site); never expose the second.
+  Containers: app, db (Postgres 17), valkey, garage (photos), rabbitmq (events). Limits sum to about 4 GB RAM.
+  Dummy users (dev only, no password, shown only to loopback addresses): Aarav Student, Tara Teacher, Mira Moderator (simulated second factor; this exists only on the localhost dev sign-in).
+  DEV_FAKE_LOGIN and DEV_SEED are on in a development .env; the app refuses to start with them unless OIDC_ISSUER is http://localhost.
+  Apps that want refresh tokens must send prompt=consent together with scope offline_access (library rule).
+
+RELEASES
+  Build and test an image from a commit, put it in a registry, and let the server pull exactly that tag (docs/RELEASES.md). The server runs
+  deploy/release.sh <tag> <previous|none>. Test that script without containers:  bash deploy/test-release.sh
+  MANUAL FALLBACK (first setup, compose or secret changes):  SERVER=deploy@host ./deploy/deploy.sh   (uses your SSH key; builds on the server)
+
+CONNECTING APPS
+  Clients (OIDC_CLIENTS) and ledger service clients (SERVICE_CLIENTS) are configuration in the server .env: docs/INTEGRATION.md.
+  deploy.sh creates AuthBahn's clients once (deploy/make-clients.py). Secret files: deploy/secrets/authbahn-ledger.secret and
+  authbahn-web.secret (mode 600); the operator copies them into AuthBahn's env file once. Rotate: delete the file and the entry in .env, deploy again.
+  Home-page tiles come from the service_tiles table (status coming_soon | live | hidden; show_in_nav; data_label/data_url):
+    UPDATE service_tiles SET status = 'live' WHERE slug = 'authbahn';     (run as the database's superuser or migrate role)
+
+STAFF SECOND FACTOR (moderators and admins; slice 1 = authenticator app + recovery codes)
+  Needs MFA_ENCRYPTION_KEY in the server .env (base64 of 32 random bytes). Generate it ON THE SERVER, never shown: cd ~/crisper-one/deploy && ./gen-key.sh MFA_ENCRYPTION_KEY,
+  then recreate the app (docker compose -p crisper-one up -d app). It will not overwrite an existing value: changing the key makes every enrolled authenticator
+  unreadable (everyone must be reset). BACK THE KEY UP OFFLINE with the other secrets. Without it staff cannot sign in (fail closed; students are unaffected).
+  Enrolment: the person signs in with Google or password, is sent to "Set up your second step", scans the QR code, enters a code, saves 10 recovery codes.
+  Lost phone: use a recovery code (then set up a new authenticator). Lost everything: ./mfa.sh status <email> | reset <email> on the server (audited; their portal sessions end at once).
+  Role changes (making someone a moderator) are done in the database by an admin; the person enrols at their next sign-in.
+
+GOOGLE SIGN-IN, PASSWORDS AND MAIL  (guide: docs/GOOGLE_SIGNIN.md)
+  Settings (server .env, set with deploy/set-env.sh so secrets never appear on screen): GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_HOSTED_DOMAIN (production),
+  SMTP_HOST, SMTP_PORT, SMTP_TLS, SMTP_USER, SMTP_PASSWORD, SMTP_FROM. Unset = the feature says it is not switched on. Then: docker compose -p crisper-one up -d app
+  Who may sign in: TWO LAYERS. (1) Google: the project's test users now, the college organisation later (keep the project on "Testing"). (2) Our sign-in
+  list, checked for Google sign-in, password sign-in and forgot-password: deploy/allowlist.sh list | add-email <addr> [note] | add-domain <d> | remove <v>.
+  Default entry: the domain example.edu (exact match). Optional production third check: GOOGLE_HOSTED_DOMAIN=example.edu.
+  Mail check: deploy/mail-test.sh you@example.com (prints Gmail's confirmation; first messages often land in Spam).
+  First Google sign-in creates a student account and e-mails username + a temporary password (7 days, must be changed). Forgot password sends a 6-digit code.
+  Remove a test account to try the welcome message again: see docs/GOOGLE_SIGNIN.md. Go-live requires the college client, no exceptions on the list, GOOGLE_HOSTED_DOMAIN, SMTP.
+  A server that is not on your own network: SERVER=deploy@192.0.2.84 ./deploy/deploy.sh
+
+PROFILE PHOTOS (Garage bucket "avatars", key dev/crisper-one/<yyyy>/<uuid>, only the key is in Postgres)
+  Uploads are decoded, cropped to 256x256 and re-encoded as WebP (at most 4000x4000 in, 2 MB, 10 s). Served only to signed-in members.
+  BACKUP: the database dump does not contain the pictures. deploy/backup-photos.sh exports every referenced photo into a checksummed archive
+  under ~/backups/crisper-one/photos (nightly by crisper-one-backup.timer, 14 days kept). Check an archive:   deploy/restore-photos.sh <archive> --dry-run
+  Restore into storage after a loss:                                                           deploy/restore-photos.sh <archive>
+  Smoke test the S3 adapter: npx tsx tools/s3-smoke.ts <endpoint> <bucket> <access key> <secret>
+
+EVENTS (RabbitMQ in the project; exchanges crisper.events and crisper.dlx are declared by the app, queues belong to consumers)
+  The ledger writes token.earned / token.spent to an outbox in the same transaction; a relay publishes them with confirms. Watch
+  outbox_pending and outbox_oldest_age_seconds on 127.0.0.1:18081/metrics (the alert fires if events pile up).
+  A topic exchange drops events nobody has bound a queue to: consumers declare their queue and binding before they matter.
+
+GO LIVE (your own address)
+  Check the machine-checkable boxes on the server:  cd ~/crisper-one/deploy && ./go-live-check.sh
+  Example nginx site (not applied by anything): deploy/nginx/one.example.org.conf. Needs a working sign-in first.
+
+NOT DONE: admin screens for roles, an independent security review, a load test, key rotation on a schedule.
+
+STUDENT TWO-STEP VERIFICATION (optional, their choice)
+  A student or teacher who lost the phone and the recovery codes cannot sign in with Google/password. Same operator command as for staff:
+  ./mfa.sh status <email> ; ./mfa.sh reset <email> (audited, signs them out everywhere; they then sign in with the first factor only).
+  Sessions: students/teachers 30 days idle, 4 browsers; moderators/admins 24 h idle, 7 days fixed, 3 browsers.
+
+MODERATORS AND ADMINISTRATORS (roles)
+  Nobody can give themselves a role in the web app. On the server, in the deploy folder, with the operator's OK:
+    ./role.sh show someone@example.edu
+    ./role.sh set  someone@example.edu admin        (the person signs in once first; audited as role.changed; they are signed out and set up an authenticator at the next sign-in)
+    ./role.sh set  someone@example.edu student      (takes the rights away)
+  Staff are blocked from the portal until MFA_ENCRYPTION_KEY exists (./gen-key.sh MFA_ENCRYPTION_KEY).
+
+TRIAL MODE
+  TRIAL_MODE=1 in .env (club trial before the official start) shows "Trial: your data will be deleted before the official start." on the sign-in page and
+  in the welcome mail. ./go-live-check.sh fails while it is on. Wipe the trial data in every app the same day before OPEN, then remove the setting.
+
+BACKUP AND RESTORE (databases)
+  ./backup-db.sh       dumps crisper_identity and crisper_ledger (pg_dump -Fc) into ~/backups/crisper-one/db/<stamp>/ with SHA256SUMS; mode 700/600; keeps 14 days.
+  ./restore-test.sh    restores the newest dump into throwaway databases, compares row counts, drops them. Run after every backup change and before OPEN.
+  Photos: backup-photos.sh / restore-photos.sh. A real restore: create empty databases, pg_restore --no-owner -d <db> <file>.dump, run db-init roles, start the app.
+  Nightly: crisper-one-backup.timer (see NIGHTLY BACKUP below). Copy the whole machine too, if your host can (a snapshot of the VM).
+
+CLIENTS FOR OTHER APPS
+  Put AUTHBAHN_WEB_URL / CONTENT_PORTAL_URL (https addresses) in .env (./set-env.sh), run python3 make-clients.py, restart the app. Secrets: secrets/*.secret (mode 600).
+
+NIGHTLY BACKUP (systemd timer, in the identity VM; no cron there)
+  deploy/systemd/crisper-one-backup.{service,timer}: 02:30 every night runs backup-db.sh then backup-photos.sh as user crispr. Install (once, needs sudo in the VM):
+    sudo cp deploy/systemd/crisper-one-backup.* /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now crisper-one-backup.timer
+  Check: systemctl list-timers crisper-one-backup.timer ; journalctl -u crisper-one-backup.service -n 20   Run now: sudo systemctl start crisper-one-backup.service
+  The backups stay in this VM. A copy OFF the VM is the operator's/ops job (a backup beside its data is not a backup).
+
+RESTORE ORDER (important: the dumps do NOT hold .env, on purpose)
+  The dumps contain no MFA_ENCRYPTION_KEY and no signing or cookie keys, so a dump alone cannot bring the second factors back (the sealed secrets would be unreadable).
+  1. Restore the whole-VM copy first (it has .env, secrets/ and the databases). 2. Then, if a newer dump exists, restore it over the databases (./restore-test.sh proves a dump is good first).
+  Do NOT add .env to the dumps: a database backup must be safe to hand to the backup storage.
+
+THE FINAL ADDRESS (one command, both ways)
+  ./set-address.sh https://<address>   issuer, Google redirect (<address>/auth/google/callback), secure cookies (__Host-/__Secure- prefixes), TRUST_PROXY (the gate only, 192.0.2.10)
+                                       and the listening address (BIND_ADDR = this VM's internal 192.0.2.20, ports 18080 and 18081) change together; the app restarts; everybody is signed out.
+  ./set-address.sh --local             back to http://localhost:18080 on 127.0.0.1 (tunnel). ./set-address.sh --show   prints what is set.
+  By hand afterwards (the script lists them): the same redirect URI in Google Cloud; the gate's site for the name (operator); python3 make-clients.py for the apps' addresses.
+  The address is an argument: no file holds it. A change between the trial and OPEN uses the same command (trial data is wiped then anyway).
+
+SESSION LENGTHS (settings in .env; empty = default; a wrong value stops the app at start-up, on purpose)
+  STAFF_IDLE_HOURS 24 | STAFF_ABSOLUTE_DAYS 7 | STAFF_MAX_BROWSERS 3 | USER_IDLE_DAYS 30 | USER_ABSOLUTE_DAYS 365 (the operator may want 90 before launch) | USER_MAX_BROWSERS 4.
+  Change one with ./set-env.sh <NAME>, then docker compose -p crisper-one up -d app (people are not signed out; new sign-ins use the new values).
+  STAFF_ABSOLUTE_DAYS is FIXED from the sign-in with the second step (use never extends it) and is also: the end of a moderator's or admin's refresh-token family in every app,
+  and the age after which single sign-on asks them to sign in again (second step included) instead of answering silently. Students and teachers keep 90 days of refresh tokens.
+
+DELETING A PERSON (H7: how one person's data is deleted)
+  On the server, with the operator's OK; audited as account.deleted; ids only in the log:
+    ./account.sh delete someone@example.edu           shows what would go (nothing changes)
+    ./account.sh delete someone@example.edu --yes     removes name, address, photo, password, second factors, sessions and grants; open holds are released
+  The LEDGER rows stay (append-only) under the old random id, which then leads to nobody. The user.deleted event {user_id} goes out through the ledger's outbox, so the other apps delete theirs.
+  If it says the event was not queued: ./account.sh announce <user id>. The only administrator is protected (--even-last-admin). The person may sign in again later: that is a NEW account with a new id.
+  This is what /privacy promises; change the page and this command together.
+
+TWO COPIES: see docs/TWO_COPIES.md (what works, what was fixed, what must be true, what the operator still has to provide).
+
+
+THE INBOX AND THE NOTICE RECEIVER (; written, NOT deployed)
+  Notices for uploads, tokens, welcome and rentals are in crisper_identity (tables notices, inbox_events). Page /inbox and the bell are part of the app. The RECEIVER is a second container
+  ("inbox", same image, node dist/inbox/main.js) with its own database role and its own broker user. Full description: docs/INBOX.md.
+  First time (with the operator's GO): ./inbox-setup.sh ; docker compose -p crisper-one run --rm migrate ; docker compose -p crisper-one up -d inbox
+  If it stops: nobody is signed out and nothing else breaks; events wait in the queue crisper-one-inbox.events. Look at: docker compose -p crisper-one logs inbox ; the dead-letter queue crisper-one-inbox.events.dlq.
+  Settings (all optional, ./set-env.sh): CONTENT_PORTAL_URL and RENTAL_URL (links in notices), INBOX_DAILY_LIMIT (50), INBOX_READ_DAYS (90), INBOX_UNREAD_DAYS (180).

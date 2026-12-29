@@ -1,0 +1,130 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Account · Crispr One</title><style>
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+
+
+/* latin */
+@font-face {
+  font-family: 'Montserrat';
+  font-style: normal;
+  font-weight: 800;
+  font-display: swap;
+  src: url("/assets/montserrat.woff2") format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+
+body{margin:0}
+@keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.pg{animation:pageIn 400ms cubic-bezier(.2,.7,.2,1) both}
+@media (prefers-reduced-motion: reduce){.pg{animation-duration:160ms}}
+a{color:#137A69}a:hover{color:#0F5F52}
+
+.shell{min-height:100vh;display:flex;flex-direction:column}
+a[aria-disabled="true"]{pointer-events:none;cursor:default}</style></head><body><div class="shell"><div style="flex: 1; box-sizing: border-box; background: #FFFFFF; color: #2B2B2B; font-family: 'Montserrat', Helvetica, Arial, sans-serif; display: flex; flex-direction: column">{{{topbar}}}<div class="pg" style="width: 100%; max-width: 1280px; box-sizing: border-box; margin: 0 auto; padding: 48px 40px; display: flex; flex-direction: column; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 700; color: #4A4A4A">Account</h1>
+      <div style="font-size: 16px; line-height: 1.55; color: #5B6363">Your profile, security and settings.</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start"><div style="flex: 1 1 320px; max-width: 100%; display: flex; flex-direction: column; gap: 24px"><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #F6F8F8; border: 1px solid #E3E6E6; border-radius: 12px">
+  <div style="display: flex; align-items: center; gap: 16px">
+    <div style="width: 72px; height: 72px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E3E6E6; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: #4A4A4A">{{{avatar}}}</div>
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <div style="font-size: 18px; font-weight: 700; color: #4A4A4A">{{name}}</div>
+      <div style="font-size: 14px; line-height: 1.55; color: #5B6363">{{email}}</div>
+    </div>
+  </div>
+  <div aria-hidden="true" style="display: flex; align-items: center"><div style="width: 8px; height: 8px; border-radius: 50%; background: #4A4A4A; flex: none"></div><div style="flex: 1; height: 2px; background: #4A4A4A"></div><div style="width: 8px; height: 8px; border-radius: 50%; background: #4A4A4A; flex: none"></div></div>
+  <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #5B6363">Role</span><span style="font-weight: 600">{{roleLabel}}</span></div>
+  <div style="display: flex; justify-content: space-between; font-size: 14px"><span style="color: #5B6363">Signed in with</span><span style="font-weight: 600">{{method}}</span></div>
+  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 14px"><span style="color: #5B6363">Token balance</span><a href="/tokens" style="color: #137A69; text-decoration: underline; text-underline-offset: 4px; font-weight: 600">{{balanceText}}</a></div>
+  <a href="/account/edit" style="font-family: inherit; font-weight: 600; font-size: 14px; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 20px; min-height: 44px; background: #FFFFFF; color: #4A4A4A; border: 1.5px solid #4A4A4A; display: inline-flex; align-items: center; justify-content: center; text-decoration: none">Edit profile</a></div><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; color: #4A4A4A">Your services</h2>
+  <sc-for list="{{tiles}}" as="t"><div style="display: flex; align-items: center; gap: 12px">
+    <div style="width: 40px; height: 40px; box-sizing: border-box; border: 1px solid #E3E6E6; border-radius: 12px; display: flex; align-items: center; justify-content: center">{{{t.icon20}}}</div>
+    <div style="flex: 1; font-size: 14px; font-weight: 600">{{t.name}}</div>
+    <span style="font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid #E3E6E6; color: #5B6363">{{t.status}}</span>
+  </div></sc-for></div></div>
+     <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 24px"><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; color: #4A4A4A">Sign-in and security</h2>
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">Crispr password</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">Used when you do not sign in with your college account.</div></div>
+    <a href="/account/password" style="font-family: inherit; font-weight: 600; font-size: 14px; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 20px; min-height: 44px; background: #FFFFFF; color: #4A4A4A; border: 1.5px solid #4A4A4A; display: inline-flex; align-items: center; justify-content: center; text-decoration: none">{{passwordLabel}}</a>
+  </div><div style="height: 1px; background: #E3E6E6"></div>
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+  <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">Two-step verification</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">An authenticator app on your phone. Optional for students and teachers; required for moderators and admins.</div></div>
+  <a href="/account/security" style="font-family: inherit; font-weight: 600; font-size: 14px; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 20px; min-height: 44px; background: #FFFFFF; color: #4A4A4A; border: 1.5px solid #4A4A4A; display: inline-flex; align-items: center; justify-content: center; text-decoration: none">{{mfaState}} · {{mfaLabel}}</a>
+</div><div style="height: 1px; background: #E3E6E6"></div>
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+    <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">SSH keys for Git</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">No keys added yet.</div></div>
+    <button type="button" disabled title="SSH keys arrive with campus git" style="font-family: inherit; font-weight: 600; font-size: 14px; border-radius: 8px; cursor: pointer; box-sizing: border-box; padding: 0 20px; min-height: 44px; background: #FFFFFF; color: #4A4A4A; border: 1.5px solid #4A4A4A; opacity: .5; cursor: not-allowed">Add key</button>
+  </div></div><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; color: #4A4A4A">Where you are signed in</h2>
+  <sc-for list="{{sessions}}" as="s">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px">
+      <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">{{s.device}}</div><div style="font-size: 12px; color: #5B6363">{{s.where}}</div></div>
+      <sc-if value="{{s.current}}"><span style="font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: #C8EDE6; color: #0A4339">This device</span></sc-if>
+      <sc-if value="{{s.other}}"><button type="button" style="font-family: inherit; font-weight: 600; font-size: 14px; background: none; border: 0; padding: 0 8px; min-height: 44px; cursor: pointer; color: #137A69; text-decoration: underline; text-underline-offset: 4px">Sign out</button></sc-if>
+    </div>
+  </sc-for></div><sc-if value="{{hasData}}"><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; color: #4A4A4A">Your data</h2><sc-for list="{{dataRows}}" as="d"><div style="display: flex; align-items: center; justify-content: space-between; gap: 16px"><div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 600">{{d.label}}</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">{{d.description}}</div></div><sc-if value="{{d.soon}}"><span style="font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; border: 1px solid #E3E6E6; color: #5B6363; white-space: nowrap">Coming soon</span></sc-if><sc-if value="{{d.live}}"><a href="{{d.href}}" rel="noopener" style="font-family: inherit; font-weight: 600; font-size: 14px; border-radius: 8px; padding: 0 20px; min-height: 44px; display: inline-flex; align-items: center; text-decoration: none; border: 1.5px solid #4A4A4A; color: #4A4A4A; box-sizing: border-box">Open</a></sc-if></div></sc-for></div></sc-if><div style="box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 24px; background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px"><h2 style="margin: 0; font-size: 18px; line-height: 26px; font-weight: 700; color: #4A4A4A">Notifications</h2><div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+  <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">Token changes</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">When you earn or spend tokens.</div></div>
+  <form method="post" action="/account/prefs" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="key" value="n1"><button type="submit" role="switch" aria-checked="{{n1.on}}" aria-label="Token changes" style="width: 52px; height: 44px; flex: none; border: 0; background: none; padding: 9px 3px; cursor: pointer">
+    <span style="display: block; width: 46px; height: 26px; border-radius: 999px; position: relative; background: {{n1.track}}"><span style="position: absolute; top: 3px; left: {{n1.left}}; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF; border: 1px solid #C9CFCF; box-sizing: border-box; transition: left 240ms ease-out"></span></span>
+  </button></form>
+</div><div style="height: 1px; background: #E3E6E6"></div><div style="display: flex; align-items: center; justify-content: space-between; gap: 16px">
+  <div style="display: flex; flex-direction: column; gap: 4px"><div style="font-size: 14px; font-weight: 600">Upload reviews</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">When a moderator approves or returns a file.</div></div>
+  <form method="post" action="/account/prefs" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="key" value="n2"><button type="submit" role="switch" aria-checked="{{n2.on}}" aria-label="Upload reviews" style="width: 52px; height: 44px; flex: none; border: 0; background: none; padding: 9px 3px; cursor: pointer">
+    <span style="display: block; width: 46px; height: 26px; border-radius: 999px; position: relative; background: {{n2.track}}"><span style="position: absolute; top: 3px; left: {{n2.left}}; width: 20px; height: 20px; border-radius: 50%; background: #FFFFFF; border: 1px solid #C9CFCF; box-sizing: border-box; transition: left 240ms ease-out"></span></span>
+  </button></form>
+</div></div></div></div>
+  </div>
+</div>
+{{{footer}}}</div></body></html>

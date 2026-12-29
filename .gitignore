@@ -1,0 +1,19 @@
+# dependencies and build output
+node_modules/
+dist/
+coverage/
+__pycache__/
+*.log
+
+# secrets and local state: never committed
+.env
+.env.*
+!.env.example
+!deploy/.env.example
+deploy/.env
+deploy/secrets/
+*.pem
+*.key
+
+# notes belong in a private place, never here (the check in .github/check-public.sh fails when they appear)
+/notes/

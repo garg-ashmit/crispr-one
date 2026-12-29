@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "token.spent.schema.json",
+  "title": "token.spent",
+  "description": "The ledger debited tokens.",
+  "allOf": [
+    {
+      "$ref": "envelope.schema.json"
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "token.spent"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "txn_id",
+        "user_id",
+        "amount",
+        "reason",
+        "balance_after",
+        "app"
+      ],
+      "properties": {
+        "user_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "balance_after": {
+          "type": "integer"
+        },
+        "txn_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "ledger transaction id (one logical write, two double-entry rows)"
+        },
+        "app": {
+          "type": "string",
+          "description": "calling service client id, e.g. content-portal"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+node_modules
+dist
+test
+docs
+deploy
+.env
+*.log
+tools
+*.html
+!design/templates/*.html

@@ -1,0 +1,258 @@
+# Isolated compose project on the existing server (own network, own Postgres, localhost-only ports).
+# Conditions: no real user data, no Docker socket, no host networking, Postgres port NOT published,
+# limits on every container (total at most 4 GB RAM and 4 CPUs: db 2g, app 512m, valkey 256m, garage 512m, rabbitmq 512m; migrate 256m only while it runs), strong server-only passwords, removable with one command:
+#   docker compose -p crisper-one down        (add -v only to destroy the data volume)
+name: crisper-one
+
+x-app-env: &app-env
+  LOG_LEVEL: info
+  PORT: "8080"
+  INTERNAL_PORT: "8081"
+  # OIDC_ISSUER comes only from the environment and is never hard-coded. Temporary dev issuer until DNS and HTTPS exist.
+  OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:18080}
+  DATABASE_URL: postgres://crisper_identity_app:${IDENTITY_APP_PASSWORD}@db:5432/crisper_identity
+  DATABASE_READ_URL: postgres://crisper_identity_app:${IDENTITY_APP_PASSWORD}@db:5432/crisper_identity
+  LEDGER_DATABASE_URL: postgres://crisper_ledger_app:${LEDGER_APP_PASSWORD}@db:5432/crisper_ledger
+  LEDGER_DATABASE_READ_URL: postgres://crisper_ledger_app:${LEDGER_APP_PASSWORD}@db:5432/crisper_ledger
+  # The broker. Until AMQP_URL is set in the server .env this stays our own broker (container name, not "rabbitmq": the app is also on crisper-shared, where
+  # that name is the shared broker). The switch to the ONE shared broker (Q28) is: ./set-env.sh AMQP_URL  with  amqp://USER:PASSWORD@crisper-shared-rabbitmq-1:5672/
+  # (USER and PASSWORD URL-encoded), then  docker compose -p crisper-one up -d app. Our own rabbitmq is removed in a LATER release.
+  AMQP_URL: ${AMQP_URL:-amqp://${RABBITMQ_USER:-crisper}:${RABBITMQ_PASSWORD}@crisper-one-rabbitmq-1:5672/}
+  VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0
+  OIDC_JWKS: ${OIDC_JWKS}
+  OIDC_COOKIE_KEYS: ${OIDC_COOKIE_KEYS}
+  # DEV ONLY: passwordless dummy-user sign-in and seed data. The app refuses to start with these on unless the issuer is
+  # http://localhost. Turn both off (and use a real issuer) before any real user touches this.
+  # Extra first-party OIDC clients (e.g. AuthBahn) and the roles outside the token system.
+  OIDC_CLIENTS: ${OIDC_CLIENTS:-}
+  # Google sign-in (set in the server .env with deploy/set-env.sh; unset = the button says it is not switched on) and mail (SMTP; unset = off).
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}   # seals second-factor secrets; generate on the server with deploy/gen-key.sh (never shown)
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+  # Production: example.edu (the ID token must carry this hosted domain). Development: unset, Google's test-user list decides.
+  GOOGLE_HOSTED_DOMAIN: ${GOOGLE_HOSTED_DOMAIN:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_TLS: ${SMTP_TLS:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+  # Services that call the ledger API with client credentials (secrets live only in the server .env).
+  SERVICE_CLIENTS: ${SERVICE_CLIENTS:-}
+  TOKEN_EXEMPT_ROLES: ${TOKEN_EXEMPT_ROLES:-teacher}
+  # Profile photos: private S3-compatible bucket, served only through the app.
+  S3_ENDPOINT: http://garage:3900
+  S3_REGION: garage
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY}
+  S3_BUCKET: avatars
+  S3_FORCE_PATH_STYLE: "true"
+  ENV_NAME: dev
+  # The passwordless dev sign-in is limited to these source addresses (CIDR): loopback means the server itself and the SSH tunnel.
+  DEV_LOGIN_ALLOW: ${DEV_LOGIN_ALLOW:-127.0.0.1/32,::1/128}
+  # Which proxies' X-Forwarded-* headers to trust (empty: none, the peer address is the socket address).
+  TRUST_PROXY: ${TRUST_PROXY:-}
+  # Addresses that many people share (AuthBahn's tunnel, 198.51.100.10): sign-in limits there are per attempt and per account, not per address.
+  SHARED_ADDRESSES: ${SHARED_ADDRESSES:-}
+  DEV_FAKE_LOGIN: ${DEV_FAKE_LOGIN:-0}
+  DEV_SEED: ${DEV_SEED:-0}
+  # Session lengths (whole numbers; empty = the default). Staff = moderators and admins. STAFF_ABSOLUTE_DAYS is fixed from the sign-in with the second step and also caps their
+  # refresh tokens and single sign-on in other apps. The operator may tighten these without a release (edit .env, restart the app).
+  STAFF_IDLE_HOURS: ${STAFF_IDLE_HOURS:-}
+  STAFF_ABSOLUTE_DAYS: ${STAFF_ABSOLUTE_DAYS:-}
+  STAFF_MAX_BROWSERS: ${STAFF_MAX_BROWSERS:-}
+  USER_IDLE_DAYS: ${USER_IDLE_DAYS:-}
+  USER_ABSOLUTE_DAYS: ${USER_ABSOLUTE_DAYS:-}
+  USER_MAX_BROWSERS: ${USER_MAX_BROWSERS:-}
+  # 1 during the club trial: the sign-in page and the welcome mail say the data will be deleted before the official start. go-live-check fails while it is on.
+  TRIAL_MODE: ${TRIAL_MODE:-0}
+  # Where people write about their data (an e-mail address), shown on the public privacy page. Unset: the page says to ask the club's administrators.
+  PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
+
+services:
+  db:
+    image: postgres:17.12-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      IDENTITY_MIGRATE_PASSWORD: ${IDENTITY_MIGRATE_PASSWORD}
+      IDENTITY_APP_PASSWORD: ${IDENTITY_APP_PASSWORD}
+      IDENTITY_RO_PASSWORD: ${IDENTITY_RO_PASSWORD}
+      LEDGER_MIGRATE_PASSWORD: ${LEDGER_MIGRATE_PASSWORD}
+      LEDGER_APP_PASSWORD: ${LEDGER_APP_PASSWORD}
+      LEDGER_RO_PASSWORD: ${LEDGER_RO_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 2g
+    cpus: 2
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    networks: [crisper-one]
+
+  valkey:
+    image: valkey/valkey:8.1.13-alpine
+    restart: unless-stopped
+    # Sessions, OIDC grants and refresh tokens live here: append-only persistence on, password required, not published.
+    command: ["sh", "-c", "exec valkey-server --requirepass \"$$VALKEY_PASSWORD\" --appendonly yes --save ''"]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD}
+    volumes:
+      - valkeydata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    cpus: 0.5
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    networks: [crisper-one]
+
+  garage:
+    image: dxflrs/garage:v1.0.1
+    restart: unless-stopped
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET}
+      GARAGE_ADMIN_TOKEN: ${GARAGE_ADMIN_TOKEN}
+    volumes:
+      - ./garage.toml:/etc/garage.toml:ro
+      - garage-meta:/var/lib/garage/meta
+      - garage-data:/var/lib/garage/data
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+    cpus: 0.5
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [crisper-one]
+
+  rabbitmq:
+    image: rabbitmq:3.13-alpine
+    restart: unless-stopped
+    # Token events (token.earned, token.spent) are published here by the outbox relay. Not published outside the project network.
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-crisper}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 40s
+    mem_limit: 512m
+    cpus: 0.5
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    networks: [crisper-one]
+
+  migrate:
+    image: ${IMAGE_REPO:-crisper-one}:${IMAGE_TAG}
+    command: ["node", "dist/migrate.js", "all"]
+    restart: "no"
+    environment:
+      APPLY_GRANTS: "1"
+      DATABASE_MIGRATE_URL: postgres://crisper_identity_migrate:${IDENTITY_MIGRATE_PASSWORD}@db:5432/crisper_identity
+      LEDGER_DATABASE_MIGRATE_URL: postgres://crisper_ledger_migrate:${LEDGER_MIGRATE_PASSWORD}@db:5432/crisper_ledger
+      VALKEY_URL: redis://:${VALKEY_PASSWORD}@valkey:6379/0   # only so deploy/mfa.sh reset can sign the person out everywhere
+    depends_on:
+      db: { condition: service_healthy }
+      valkey: { condition: service_healthy }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.5
+    networks: [crisper-one]
+
+  app:
+    image: ${IMAGE_REPO:-crisper-one}:${IMAGE_TAG}
+    restart: unless-stopped
+    environment: *app-env
+    ports:
+      # BIND_ADDR is 127.0.0.1 until ./set-address.sh <https address> switches to the final address; then it is the VM's own internal address (never 0.0.0.0, never empty).
+      - "${BIND_ADDR:-127.0.0.1}:18080:8080"   # public listener: the gate (nginx) reaches it; students never connect to it directly
+      - "${BIND_ADDR:-127.0.0.1}:18081:8081"   # internal listener (ledger API): only core and authbahn may reach it (the operator's firewall)
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      valkey: { condition: service_healthy }
+      garage: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1
+    stop_grace_period: 20s
+    networks:
+      crisper-one: {}
+      crisper-shared:            # other apps' servers reach the token endpoint and the keys at http://crisper-one:8080
+        aliases: [crisper-one]
+
+  # The notice receiver: turns broker events into inbox notices. A SEPARATE process with its OWN database role (inbox tables only, plus a three-column read of
+  # user_preferences) and its OWN broker user (it may listen, never publish to crisper.events). It gets only the settings below: not the app's AMQP_URL,
+  # database URLs, signing keys or cookie keys. If it stops, sign-in and everything else keep working; events wait in its queue.
+  # Set up once with deploy/inbox-setup.sh (creates the role and the broker user and writes INBOX_DB_PASSWORD and INBOX_AMQP_URL to the server .env).
+  inbox:
+    image: ${IMAGE_REPO:-crisper-one}:${IMAGE_TAG}
+    command: ["node", "dist/inbox/main.js"]
+    restart: unless-stopped
+    environment:
+      LOG_LEVEL: info
+      INBOX_PORT: "8082"
+      INBOX_DATABASE_URL: postgres://crisper_inbox_receiver:${INBOX_DB_PASSWORD:-unset}@db:5432/crisper_identity
+      INBOX_AMQP_URL: ${INBOX_AMQP_URL:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:18080}   # only to build the links to the token page and the home page
+      CONTENT_PORTAL_URL: ${CONTENT_PORTAL_URL:-}
+      RENTAL_URL: ${RENTAL_URL:-}
+      INBOX_DAILY_LIMIT: ${INBOX_DAILY_LIMIT:-}
+      INBOX_READ_DAYS: ${INBOX_READ_DAYS:-}
+      INBOX_UNREAD_DAYS: ${INBOX_UNREAD_DAYS:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8082/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    cpus: 0.25
+    stop_grace_period: 15s
+    networks:
+      crisper-one: {}
+      crisper-shared: {}
+
+volumes:
+  pgdata:
+  valkeydata:
+  garage-meta:
+  garage-data:
+  rabbitmqdata:
+
+networks:
+  crisper-one:
+    ipam:
+      config:
+        - subnet: ${DOCKER_SUBNET:-10.0.0.0/24}   # choose a free range for your host and never let Docker choose; applying it recreates the network: a short outage
+  crisper-shared:
+    external: true

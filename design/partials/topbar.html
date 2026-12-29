@@ -1,0 +1,19 @@
+
+  <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 16px; min-height: 64px; padding: 0 40px; background: #FFFFFF; border-bottom: 1px solid #E3E6E6">
+    <div style="display: flex; align-items: center; gap: 12px">
+      <img src="/assets/logo-on-light.png" alt="" style="width: 17px; height: 36px">
+      <div style="font-weight: 700; font-size: 18px; letter-spacing: 0.08em; color: #4A4A4A">Crisper One</div>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 24px; font-size: 14px">
+      <sc-for list="{{navTiles}}" as="n"><a href="{{n.href}}" rel="noopener" style="display: flex; align-items: center; height: 64px; box-sizing: border-box; border-top: 3px solid transparent; border-bottom: 3px solid transparent; color: #5B6363; font-weight: 600; text-decoration: none">{{n.name}}</a></sc-for><a href="/about" style="display: flex; align-items: center; height: 64px; box-sizing: border-box; border-top: 3px solid transparent; border-bottom: 3px solid {{b_about}}; color: #5B6363; font-weight: 600; text-decoration: none">About &amp; Docs</a>
+      <a href="/" style="display: flex; align-items: center; height: 64px; box-sizing: border-box; border-top: 3px solid transparent; border-bottom: 3px solid {{b_home}}; color: #4A4A4A; font-weight: 600; text-decoration: none">Home</a>
+      <sc-if value="{{showTokens}}"><a href="/tokens" style="display: flex; align-items: center; height: 64px; box-sizing: border-box; border-top: 3px solid transparent; border-bottom: 3px solid {{b_tokens}}; color: #5B6363; font-weight: 600; text-decoration: none">Tokens</a></sc-if>
+      <a href="/account" style="display: flex; align-items: center; height: 64px; box-sizing: border-box; border-top: 3px solid transparent; border-bottom: 3px solid {{b_account}}; color: #5B6363; font-weight: 600; text-decoration: none">Account</a>
+      <div style="display: flex; align-items: center; gap: 12px">
+        {{{bell}}}
+        <div style="width: 36px; height: 36px; border-radius: 999px; background: #F6F8F8; border: 1px solid #E3E6E6; box-sizing: border-box; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px; color: #4A4A4A">{{{avatar}}}</div>
+        <div style="font-size: 12px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: #C8EDE6; color: #0A4339">{{role}}</div><form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><button type="submit" style="font-family:inherit;font-size:12px;font-weight:600;color:#5B6363;background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:4px;padding:0 4px;min-height:36px">Sign out</button></form>
+      </div>
+    </div>
+  </div>
+  
