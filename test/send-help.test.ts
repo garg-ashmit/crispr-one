@@ -217,19 +217,19 @@ describe('help form', () => {
     const csrf = csrfOf((await me.b.req('GET', '/help')).body);
     const page = (await me.b.req('GET', '/help')).body;
     for (const t of ['Report a bug', 'Request or suggest a feature', 'Feedback', 'Only for admins']) expect(page).toContain(t);
-    expect((await submit(me.b, 'bad', { type: 'bug', app: 'rentals', text: 'x' })).statusCode).toBe(403);
-    expect((await submit(me.b, csrf, { type: 'nope', app: 'rentals', text: 'x' })).statusCode).toBe(400);
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: '   ' })).statusCode).toBe(400);
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, [{ name: 'evil.html', data: Buffer.from('<b>') }])).body).toContain('not accepted');
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, [{ name: 'fake.png', data: Buffer.from('not a png at all') }])).body).toContain('does not look like');
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, Array.from({ length: 6 }, (_, i) => ({ name: `s${i}.png`, data: png })))).body).toContain('At most 5 files');
+    expect((await submit(me.b, 'bad', { type: 'bug', app: 'rental-service', text: 'x' })).statusCode).toBe(403);
+    expect((await submit(me.b, csrf, { type: 'nope', app: 'rental-service', text: 'x' })).statusCode).toBe(400);
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rental-service', text: '   ' })).statusCode).toBe(400);
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rental-service', text: 'x' }, [{ name: 'evil.html', data: Buffer.from('<b>') }])).body).toContain('not accepted');
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rental-service', text: 'x' }, [{ name: 'fake.png', data: Buffer.from('not a png at all') }])).body).toContain('does not look like');
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rental-service', text: 'x' }, Array.from({ length: 6 }, (_, i) => ({ name: `s${i}.png`, data: png })))).body).toContain('At most 5 files');
     expect((await identity.query('SELECT count(*)::int AS n FROM help_requests WHERE user_id = $1', [me.id])).rows[0].n).toBe(0); // nothing half-saved
     const before = store.objects.size;
-    const ok = await submit(me.b, csrf, { type: 'feature', app: 'course-portal', text: 'Please add dark mode.', admins_only: '1' }, [{ name: 'shot.png', data: png }, { name: 'notes.txt', data: Buffer.from('hello') }]);
+    const ok = await submit(me.b, csrf, { type: 'feature', app: 'content-portal', text: 'Please add dark mode.', admins_only: '1' }, [{ name: 'shot.png', data: png }, { name: 'notes.txt', data: Buffer.from('hello') }]);
     expect(ok.statusCode).toBe(200);
     expect(ok.body).toContain('checked for viruses');
     const row = (await identity.query('SELECT id, type, app, admins_only, status FROM help_requests WHERE user_id = $1', [me.id])).rows[0];
-    expect(row).toMatchObject({ type: 'feature', app: 'course-portal', admins_only: true, status: 'open' });
+    expect(row).toMatchObject({ type: 'feature', app: 'content-portal', admins_only: true, status: 'open' });
     const files = (await identity.query('SELECT name, state, object_key FROM help_files WHERE request_id = $1 ORDER BY name', [row.id])).rows;
     expect(files.map((f) => [f.name, f.state])).toEqual([['notes.txt', 'waiting'], ['shot.png', 'waiting']]);
     expect(store.objects.size).toBe(before + 2);

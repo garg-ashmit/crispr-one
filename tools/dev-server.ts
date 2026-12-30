@@ -12,7 +12,9 @@ import { MemoryStore } from '../src/storage/store.js';
 
 const admin = process.env.TEST_PG_URL ?? 'postgres://postgres:test@localhost:54329/postgres';
 const PORT = Number(process.env.PORT ?? 18082);
-const issuer = `http://localhost:${PORT}`;
+// To look at it on a phone in the same network: HOST=0.0.0.0 ISSUER=http://<laptop address>:18082 DEV_ALLOW=<the range of your network, a CIDR> (dummy people only, passwordless sign-in: only on a network you trust)
+const HOST = process.env.HOST ?? '127.0.0.1';
+const issuer = process.env.ISSUER ?? `http://localhost:${PORT}`;
 const a = new pg.Client({ connectionString: admin });
 await a.connect();
 for (const db of ['c1_dev_identity', 'c1_dev_ledger']) {
@@ -28,6 +30,6 @@ const valkey = new Redis(process.env.TEST_VALKEY_URL ?? 'redis://localhost:63799
 await seedDevData(identity, ledger);
 const s = await generateSecrets();
 const provider = createProvider({ issuer, jwks: s.jwks, cookieKeys: s.cookieKeys, valkey, identity, portalBase: issuer, devClients: true });
-const app = buildApp('public', { logLevel: 'warn', checks: { identity, ledger }, outbox: ledger, web: (x) => registerWeb(x, { issuer, identity, ledger, valkey, provider, devFakeLogin: true, tokenExemptRoles: ['teacher'], store: new MemoryStore(), envName: 'dev' }) });
-await app.listen({ port: PORT, host: '127.0.0.1' });
+const app = buildApp('public', { logLevel: 'warn', checks: { identity, ledger }, outbox: ledger, web: (x) => registerWeb(x, { issuer, identity, ledger, valkey, provider, devFakeLogin: true, tokenExemptRoles: ['teacher'], ...(process.env.DEV_ALLOW ? { devLoginAllow: ['127.0.0.1/32', '::1/128', ...process.env.DEV_ALLOW.split(',')] } : {}), store: new MemoryStore(), envName: 'dev' }) });
+await app.listen({ port: PORT, host: HOST });
 console.log('listening on', issuer);

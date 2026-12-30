@@ -56,8 +56,8 @@ export function serveHeaders(name: string): { type: string; disposition: string 
 
 /** The apps a request can be about: a short id (stored, used by the staff filter) and the name people know. */
 export const HELP_APPS: readonly { id: string; name: string }[] = [
-  { id: 'crispr-one', name: 'Crispr One' }, { id: 'course-portal', name: 'Course portal' }, { id: 'rentals', name: 'Rentals' }, { id: 'campus-drop', name: 'Campus Drop' },
-  { id: 'techpulse', name: 'TechPulse' }, { id: 'git', name: 'Git' }, { id: 'authbahn', name: 'AuthBahn' }, { id: 'moderator-portal', name: 'Moderator portal' }, { id: 'other', name: 'Other' },
+  { id: 'crisper-one', name: 'Crispr One' }, { id: 'content-portal', name: 'Course portal' }, { id: 'rental-service', name: 'Rentals' }, { id: 'campus-drop', name: 'Campus Drop' },
+  { id: 'techpulse', name: 'TechPulse' }, { id: 'campus-git', name: 'Git' }, { id: 'authbahn', name: 'AuthBahn' }, { id: 'staff-hub', name: 'Moderator portal' }, { id: 'other', name: 'Other' },
 ];
 export const helpAppName = (id: string): string => HELP_APPS.find((a) => a.id === id)?.name ?? id;
 export const HELP_TYPES = { bug: 'Report a bug', feature: 'Request or suggest a feature', feedback: 'Feedback' } as const;

@@ -41,7 +41,7 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
       const clubs = (await d.identity.query<{ n: string; oldest: Date | null }>(`SELECT count(*) AS n, min(created_at) AS oldest FROM club_requests WHERE status = 'open'`)).rows[0]!;
       items.push({ kind: 'clubs', label: 'Club requests', waiting: Number(clubs.n), oldest_at: clubs.oldest?.toISOString() ?? null, path: '/' });
     }
-    return reply.send({ app: 'crispr-one', items });
+    return reply.send({ app: 'crisper-one', items });
   });
 
   // ---- accounts that wait for a decision (name-style e-mail) ----
