@@ -145,7 +145,7 @@ export function homePage(v: Viewer, balance: number, recent: ActivityRow[], tile
   });
 }
 
-export function tokensPage(v: Viewer, balance: number, rows: ActivityRow[], totals: { app: string; earned: number; spent: number }[], next: string | null): string {
+export function tokensPage(v: Viewer, balance: number, rows: ActivityRow[], totals: { app: string; earned: number; spent: number }[], next: string | null, message = ''): string {
   const max = Math.max(1, ...totals.map((t) => t.earned + t.spent));
   return render('tokens', {
     ...chrome(v, 'tokens'),
@@ -156,6 +156,7 @@ export function tokensPage(v: Viewer, balance: number, rows: ActivityRow[], tota
       total: [t.earned ? `+${t.earned} earned` : '', t.spent ? `-${t.spent} spent` : ''].filter(Boolean).join(', '),
       width: `${Math.max(4, Math.round(((t.earned + t.spent) / max) * 100))}%`,
     })),
+    message,
     noRows: rows.length === 0,
     hasNext: next !== null,
     nextHref: next ? `/tokens?cursor=${encodeURIComponent(next)}` : '',
@@ -277,6 +278,19 @@ export function accountPage(v: Viewer, o: { prefs: Record<'n1' | 'n2' | 'n3', bo
     prefs: labels.map(([key, label, slot]) => ({ key: slot, label, ...sw(o.prefs[slot]) })),
     hasOther: o.otherApps.length > 0,
     otherApps: o.otherApps,
+  });
+}
+
+export function sendPage(
+  v: Viewer,
+  o: { available: number; message?: string; ok?: boolean; roll?: string; to?: { sub: string; avatarV: number | null; realName: string; displayName: string }; key?: string; amount?: string; warnLarge?: boolean; warnDay?: boolean },
+): string {
+  return render('send', {
+    ...chrome(v, 'tokens'),
+    available: o.available, message: o.message ?? '', messageColor: o.ok ? GOOD : BAD, roll: o.roll ?? '',
+    stepFind: !o.to, stepConfirm: !!o.to,
+    key: o.key ?? '', amount: o.amount ?? '', warnLarge: !!o.warnLarge, warnDay: !!o.warnDay,
+    realName: o.to?.realName ?? '', displayName: o.to?.displayName ?? '', avatar: o.to ? avatarHtml({ sub: o.to.sub, avatarV: o.to.avatarV, name: o.to.realName }) : '',
   });
 }
 

@@ -55,6 +55,11 @@ export async function sentToday(pool: Pool | PoolClient, userId: string): Promis
   return Number(rows[0]!.n);
 }
 
+/** True when this person already made the send with this key (a double click or a retry), so it is answered as done without new questions. */
+export async function alreadySent(pool: Pool, from: string, key: string): Promise<boolean> {
+  return ((await pool.query('SELECT 1 FROM transactions WHERE app = $1 AND idempotency_key = $2', [APP, `send:${from}:${key}`])).rowCount ?? 0) > 0;
+}
+
 /** One transaction, two accounts. Idempotent per (person, key): a repeat gives the first answer. Held tokens and frozen balances cannot be sent. */
 export async function send(pool: Pool, r: SendRequest): Promise<SendResult> {
   if (!Number.isSafeInteger(r.amount) || r.amount < 1) throw new TransferRefused('invalid');

@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Send tokens · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}<main class="main"><div class="page pg">
+  <div><a class="link" href="/tokens" style="font-size:14px">← Tokens</a><h1 class="t" style="margin-top:8px">Send to a friend</h1><p class="lead">You have {{available}} tokens that you can send. A send cannot be undone.</p></div>
+  <sc-if value="{{message}}"><div role="status" class="note" style="border-color:{{messageColor}}">{{message}}</div></sc-if>
+  <sc-if value="{{stepFind}}"><form class="card sec" method="post" action="/tokens/send/find" style="max-width:520px"><input type="hidden" name="csrf" value="{{csrf}}">
+    <label class="field">Roll number of your friend<input type="text" name="roll" value="{{roll}}" placeholder="for example bt25cse063" autocapitalize="off" autocomplete="off" spellcheck="false" required></label>
+    <button class="btn pri" type="submit">Find</button></form></sc-if>
+  <sc-if value="{{stepConfirm}}"><form class="card sec" method="post" action="/tokens/send/confirm" style="max-width:520px"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="roll" value="{{roll}}"><input type="hidden" name="key" value="{{key}}">
+    <p class="fine" style="font-size:14px">Check that this is the right person:</p>
+    <div class="prof"><div class="av">{{{avatar}}}</div><div style="min-width:0"><b style="font-size:18px;overflow-wrap:anywhere">{{realName}}</b><br><span class="fine">{{displayName}} · {{roll}}</span></div></div>
+    <label class="field">How many tokens<input type="number" name="amount" min="1" max="{{available}}" value="{{amount}}" inputmode="numeric" required></label>
+    <sc-if value="{{warnLarge}}"><label class="note" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="confirm_large" value="1" style="width:20px;height:20px;flex:none"><span>This is more than 10 tokens in one send. I am sure.</span></label></sc-if>
+    <sc-if value="{{warnDay}}"><label class="note" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="confirm_day" value="1" style="width:20px;height:20px;flex:none"><span>With this you will have sent more than 20 tokens today. I am sure.</span></label></sc-if>
+    <button class="btn pri" type="submit">Send tokens</button><a class="btn" href="/tokens/send">Cancel</a></form></sc-if></div></main>
+{{{footer}}}</body></html>

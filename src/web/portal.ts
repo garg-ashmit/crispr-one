@@ -15,6 +15,7 @@ import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from
 import { appUrl } from './apps.js';
 import { zip } from './dataExport.js';
 import { registerHelp } from './help.js';
+import { registerSend } from './send.js';
 import { choosePage, inboxPage, accountPage, peoplePage, devicePage, type Profile, docsPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
 import { getPrefs, PREF_KEYS, setPref, tilesFor, type PrefSlot, type Tile } from './apps.js';
 import { isTokenExempt } from '../ledger/exempt.js';
@@ -653,7 +654,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     if (staff && claims.acr !== MFA_ACR) return fail('Moderators and admins must sign in with a second factor.');
     const av = await ctx.identity.query<{ v: string | null }>('SELECT (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE id = $1 AND avatar_key IS NOT NULL', [String(claims.sub)]);
     const viaGoogle = await ctx.identity.query(`SELECT 1 FROM identities WHERE user_id = $1 AND provider = 'google'`, [String(claims.sub)]);
-    const s: PortalSession = { sub: String(claims.sub), avatarV: av.rows[0]?.v ? Number(av.rows[0].v) : null, name: String(claims.name ?? ''), email: String(claims.email ?? ''), method: Array.isArray(claims.amr) && claims.amr.includes('pwd') ? 'Crispr password' : viaGoogle.rowCount ? 'Google account' : ctx.devFakeLogin ? 'Dev sign-in' : 'Crisper account', roles, csrf: b64(24), exempt: isTokenExempt(roles, ctx.tokenExemptRoles), idToken, createdAt: Date.now(), staff };
+    const s: PortalSession = { sub: String(claims.sub), avatarV: av.rows[0]?.v ? Number(av.rows[0].v) : null, name: String(claims.name ?? ''), email: String(claims.email ?? ''), method: Array.isArray(claims.amr) && claims.amr.includes('pwd') ? 'Crispr password' : viaGoogle.rowCount ? 'Google account' : ctx.devFakeLogin ? 'Dev sign-in' : 'Crispr One account', roles, csrf: b64(24), exempt: isTokenExempt(roles, ctx.tokenExemptRoles), idToken, createdAt: Date.now(), staff };
     s.ua = describeBrowser(req.headers['user-agent']);
     // Signing in again in the same browser (for example to prove who you are again) replaces that browser's old sign-in instead of taking a second place.
     const mine = req.cookies[SESSION_COOKIE];
@@ -744,7 +745,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     return reply.type('text/html').send(homePage(s, bal, recent.items.map(toRow), s.tiles, waiting));
   });
 
-  app.get<{ Querystring: { cursor?: string } }>('/tokens', async (req, reply) => {
+  app.get<{ Querystring: { cursor?: string; sent?: string } }>('/tokens', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
     if (!s.showTokens) return reply.redirect('/'); // teachers are outside the token system
@@ -755,7 +756,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       return reply.code(400).type('text/html').send(errorPage('Bad request', 'That page link is not valid.'));
     }
     const [bal, totals] = await Promise.all([balance(ctx.ledger, s.sub), totalsByApp(ctx.ledger, s.sub)]);
-    return reply.type('text/html').send(tokensPage(s, bal, page.items.map(toRow), totals, page.next));
+    return reply.type('text/html').send(tokensPage(s, bal, page.items.map(toRow), totals, page.next, req.query.sent === '1' ? 'Sent. This cannot be undone. You both see it in your history and inbox.' : ''));
   });
 
   const loadProfile = async (sub: string): Promise<Profile> => {
@@ -892,6 +893,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   });
 
   const csrfOk = (s: { csrf: string }, given: unknown): boolean => typeof given === 'string' && safeEqual(given, s.csrf);
+  registerSend(app, { identity: ctx.identity, ledger: ctx.ledger, valkey: ctx.valkey }, { session, csrfOk, audit });
   registerHelp(app, { identity: ctx.identity, valkey: ctx.valkey, ...(ctx.store ? { store: ctx.store } : {}), ...(ctx.envName ? { envName: ctx.envName } : {}) }, { session, csrfOk, audit });
   registerSecurity(app, { identity: ctx.identity, valkey: ctx.valkey, mfaKey: ctx.mfaKey }, { session, csrfOk, audit, revokeSessions, addrKey });
 

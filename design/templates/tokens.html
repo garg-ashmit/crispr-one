@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tokens · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}<main class="main"><div class="page pg">
   <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px"><div><h1 class="t">Tokens</h1><p class="lead">Every change to your balance, with the reason.</p></div>
-    <div class="bal2"><span>Balance</span><b>{{balance}}</b></div></div>
+    <div class="bal2"><span>Balance</span><b>{{balance}}</b><a class="btn" style="margin-top:10px;min-height:40px" href="/tokens/send">Send to a friend</a></div></div>
+  <sc-if value="{{message}}"><div role="status" class="note">{{message}}</div></sc-if>
   <div class="two">
     <div class="list">
       <sc-if value="{{noRows}}"><div class="empty"><svg aria-hidden="true" width="96" height="72" viewBox="0 0 96 72" fill="none" stroke="#9AA6A4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 40l12-28h52l12 28"/><path d="M10 40v22a4 4 0 004 4h68a4 4 0 004-4V40H62a14 14 0 01-28 0z" fill="#F6F8F8"/><circle cx="48" cy="20" r="3" stroke="#1FAE98"/></svg><p>No token activity yet.</p><a class="btn pri" href="/">Open an app to earn some</a></div></sc-if>

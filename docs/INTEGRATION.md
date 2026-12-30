@@ -52,7 +52,7 @@ database's migrate role until the admin screens (build step 6) exist.
 
 ## Clients registered for AuthBahn
 `authbahn-extension` (public, https://<extension-id>.chromiumapp.org/cb), `authbahn-agent` (native loopback, any port on
-127.0.0.1), `authbahn-web` (confidential, secret on the server only). Details and the full ledger API reference: AUTHBAHN_REQUIREMENTS.txt (bottom).
+127.0.0.1), `authbahn-web` (confidential, secret on the server only). The ledger API is described in the section of this file about the ledger.
 
 ## Ledger API for services (internal listener 127.0.0.1:18081)
 Client credentials at `<issuer>/oidc/token` with HTTP Basic auth. **Send `scope=ledger:earn ledger:spend ledger:read` explicitly**: a token only carries the

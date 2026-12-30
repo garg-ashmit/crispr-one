@@ -30,12 +30,15 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
   const today = async (userId: string): Promise<number> =>
     Number((await ctx.identity.query<{ n: string }>(`SELECT count(*) AS n FROM help_requests WHERE user_id = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, [userId])).rows[0]!.n);
 
+  /** The role is read from the database: the sign-in may be older than the decision of the team. */
+  const isClubNow = async (userId: string): Promise<boolean> => !!(await ctx.identity.query(`SELECT 1 FROM users WHERE id = $1 AND 'club' = ANY(roles)`, [userId])).rowCount;
+
   const show = async (s: Session, o: { message?: string; ok?: boolean; form?: { type?: string; app?: string; text?: string; adminsOnly?: boolean } } = {}) => {
     const own = (await ctx.identity.query(`SELECT id, type, app, body, status, admins_only, created_at FROM help_requests WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 20`, [s.sub])).rows;
     const ids = own.map((r) => r.id as string);
     const files = ids.length ? (await ctx.identity.query(`SELECT request_id, name, state FROM help_files WHERE request_id = ANY($1::uuid[]) ORDER BY created_at`, [ids])).rows : [];
     const replies = ids.length ? (await ctx.identity.query(`SELECT r.request_id, r.body, r.at, COALESCE(u.display_name, 'Team') AS by FROM help_replies r LEFT JOIN users u ON u.id = r.by_user WHERE r.request_id = ANY($1::uuid[]) ORDER BY r.at`, [ids])).rows : [];
-    const isClub = s.roles.includes('club');
+    const isClub = await isClubNow(s.sub);
     const club = isClub ? (await ctx.identity.query(`SELECT kind, amount, status, decision_text, created_at FROM club_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`, [s.sub])).rows : [];
     return helpPage(s, { ...o, own, files, replies, isClub, club, sentToday: await today(s.sub) });
   };
@@ -113,7 +116,7 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
     const s = await h.session(req, reply);
     if (!s) return reply;
     if (!h.csrfOk(s, req.body?.csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
-    if (!s.roles.includes('club')) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'Only club accounts can make club requests.'));
+    if (!(await isClubNow(s.sub))) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'Only club accounts can make club requests.'));
     const b = req.body ?? {};
     const why = String(b.why ?? '').trim();
     const amount = whole(b.amount, 1, 100000);
