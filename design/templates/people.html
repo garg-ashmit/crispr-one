@@ -4,6 +4,7 @@
     <div style="min-width:0;display:flex;flex-direction:column;gap:6px;flex:1 1 220px"><h1 class="t" style="overflow-wrap:anywhere">{{displayName}}</h1>
       <span class="fine" style="font-size:14px">{{realName}} · {{rollNo}}</span>
       <span class="fine" style="font-size:14px">{{studyLine}}</span>
+      <sc-if value="{{mood}}"><span class="mood">{{mood}}</span></sc-if>
       <sc-if value="{{bio}}"><p style="margin:8px 0 0;font-size:15px;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere">{{bio}}</p></sc-if>
       <sc-if value="{{github}}"><a class="link" href="{{github}}" rel="noopener nofollow">{{github}}</a></sc-if>
     </div></div></div></main>

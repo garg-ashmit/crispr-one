@@ -3,8 +3,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import { hit } from '../auth/limits.js';
 import type { Redis } from 'ioredis';
-import { APPS_FOR_HELP, checkFile, cleanFileName, DAILY_HELP_LIMIT, HELP_TYPES, MAX_BYTES, MAX_FILES, MAX_VIDEO_BYTES } from '../help/files.js';
+import { HELP_APPS, checkFile, cleanFileName, DAILY_HELP_LIMIT, HELP_TYPES, MAX_BYTES, MAX_FILES, MAX_VIDEO_BYTES } from '../help/files.js';
 import type { ObjectStore } from '../storage/store.js';
+import { scannerUp } from '../help/scan.js';
 import { errorPage, helpPage, type Viewer } from './pages.js';
 
 // The Help page: a form for the team (bug, feature, feedback) with attachments, the person's own requests, and, for club accounts, club requests.
@@ -40,7 +41,7 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
     const replies = ids.length ? (await ctx.identity.query(`SELECT r.request_id, r.body, r.at, COALESCE(u.display_name, 'Team') AS by FROM help_replies r LEFT JOIN users u ON u.id = r.by_user WHERE r.request_id = ANY($1::uuid[]) ORDER BY r.at`, [ids])).rows : [];
     const isClub = await isClubNow(s.sub);
     const club = isClub ? (await ctx.identity.query(`SELECT kind, amount, status, decision_text, created_at FROM club_requests WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`, [s.sub])).rows : [];
-    return helpPage(s, { ...o, own, files, replies, isClub, club, sentToday: await today(s.sub) });
+    return helpPage(s, { ...o, scannerDown: !(await scannerUp()), own, files, replies, isClub, club, sentToday: await today(s.sub) });
   };
 
   app.get('/help', async (req, reply) => {
@@ -85,7 +86,7 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
     const form = { type: f.type, app: f.app, text: f.text, adminsOnly: f.admins_only === '1' };
     if (!h.csrfOk(s, f.csrf)) { await abandon(); return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.')); }
     const text = String(f.text ?? '').replace(/\r\n/g, '\n').trim();
-    if (!(f.type! in HELP_TYPES) || !(APPS_FOR_HELP as readonly string[]).includes(String(f.app)) || !text || text.length > 4000) {
+    if (!(f.type! in HELP_TYPES) || !HELP_APPS.some((a) => a.id === String(f.app)) || !text || text.length > 4000) {
       await abandon();
       return fail(400, !text ? 'Write what happened or what you would like.' : text.length > 4000 ? 'The text can have at most 4000 characters.' : 'Choose what it is about and which app.', form);
     }

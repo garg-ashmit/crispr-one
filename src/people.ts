@@ -16,3 +16,13 @@ export function studyYear(admissionYear: number, now = new Date()): number {
   const academic = now.getUTCMonth() >= 6 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
   return Math.max(1, academic - admissionYear + 1);
 }
+
+/** The fixed set of mood emojis. A mood is one of these and/or up to 40 characters, and stays until the person changes or removes it. */
+export const MOODS = ['😀', '😴', '📚', '🎯', '💻', '🎮', '🎧', '🍕', '🏃', '🤒', '🎉', '🧘'] as const;
+export function cleanMood(emoji: unknown, text: unknown): { emoji: string | null; text: string | null } | null {
+  const e = typeof emoji === 'string' && emoji ? emoji : null;
+  // eslint-disable-next-line no-control-regex
+  const t = String(text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if ((e && !(MOODS as readonly string[]).includes(e)) || t.length > 40) return null;
+  return { emoji: e, text: t || null };
+}

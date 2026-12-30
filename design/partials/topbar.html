@@ -1,10 +1,19 @@
 <header class="tb"><div class="tb-in">
+  <a class="mbtn" href="#menu" aria-label="Open the menu"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></a>
   <a class="brand" href="/"><img src="/assets/logo-on-light.png" alt="">Crispr One</a>
   <nav aria-label="Main">
-    <a href="/"{{{on_home}}}>Home</a><sc-if value="{{showTokens}}"><a href="/tokens"{{{on_tokens}}}>Tokens</a></sc-if><a href="/docs"{{{on_docs}}}>Documentation</a><a href="/help"{{{on_help}}}>Help</a>
+    <a href="/"{{{on_home}}}>Home</a><sc-if value="{{showTokens}}"><a href="/tokens"{{{on_tokens}}}>Tokens</a></sc-if><a href="/docs"{{{on_docs}}}>Docs</a><a href="/help"{{{on_help}}}>Help</a>
   </nav>
   <div class="tb-r">{{{bell}}}<a class="me{{{meClass}}}" href="/account" aria-label="Account" title="Account"><span>{{{avatar}}}</span></a></div>
 </div></header>
+<div class="drawer" id="menu" role="dialog" aria-label="Menu"><a class="ov" href="#" aria-label="Close the menu" tabindex="-1"></a>
+  <div class="sheet"><a class="close" href="#" aria-label="Close the menu"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+    <sc-if value="{{hasApps}}"><h3>Apps</h3><sc-for list="{{menuApps}}" as="t"><a href="{{t.href}}" rel="noopener" style="--ac:{{t.accent}}"><span class="ic">{{{t.icon}}}</span>{{t.name}}</a></sc-for></sc-if>
+    <h3>Crispr One</h3>
+    <a href="/docs">Documentation</a><a href="/account">Account</a><sc-if value="{{repoUrl}}"><a href="{{repoUrl}}" rel="noopener">★ Star the repo</a></sc-if>
+    <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><button type="submit">Sign out</button></form>
+  </div></div>
 <nav class="bb" aria-label="Main">
-  <a href="/"{{{on_home}}}>{{{ic_home}}}Home</a><sc-if value="{{showTokens}}"><a href="/tokens"{{{on_tokens}}}>{{{ic_tokens}}}Tokens</a></sc-if><a href="/docs"{{{on_docs}}}>{{{ic_docs}}}Docs</a><a href="/help"{{{on_help}}}>{{{ic_help}}}Help</a>
+  <a href="/"{{{on_home}}}>{{{ic_home}}}Home</a><sc-if value="{{showTokens}}"><a href="/tokens"{{{on_tokens}}}>{{{ic_tokens}}}Tokens</a></sc-if><a href="/help"{{{on_help}}}>{{{ic_help}}}Help</a>
 </nav>
+<script src="/assets/ui.js" defer></script>

@@ -1,6 +1,6 @@
 import { uptime } from 'node:os';
-import { studyYear } from '../people.js';
-import { APPS_FOR_HELP, DAILY_HELP_LIMIT, HELP_TYPES } from '../help/files.js';
+import { MOODS, studyYear } from '../people.js';
+import { DAILY_HELP_LIMIT, HELP_APPS, helpAppName, HELP_TYPES } from '../help/files.js';
 import { usedPlaces, type Place } from './places.js';
 import { esc, icon, render } from './render.js';
 import type { Tile } from './apps.js';
@@ -106,7 +106,7 @@ function chrome(v: Viewer, active: 'home' | 'tokens' | 'account' | 'docs' | 'hel
   const base = { name: v.name, initials: initials(v.name), avatar: avatarHtml(v), role: topRole(v.roles), csrf: v.csrf, showTokens: v.showTokens, bell: bellHtml(v.unread), ...site() };
   return {
     ...base,
-    topbar: render('topbar', { ...base, on_home: on('home'), on_tokens: on('tokens'), on_docs: on('docs'), on_help: on('help'), meClass: active === 'account' ? ' on' : '', ic_home: navIcon('home'), ic_tokens: navIcon('tokens'), ic_docs: navIcon('docs'), ic_help: navIcon('help') }),
+    topbar: render('topbar', { ...base, hasApps: (v.tiles ?? []).length > 0, menuApps: tileData(v.tiles ?? [], 18), on_home: on('home'), on_tokens: on('tokens'), on_docs: on('docs'), on_help: on('help'), meClass: active === 'account' ? ' on' : '', ic_home: navIcon('home'), ic_tokens: navIcon('tokens'), ic_docs: navIcon('docs'), ic_help: navIcon('help') }),
     footer: render('footer', base),
   };
 }
@@ -225,14 +225,14 @@ const dayOf = (d: Date): string => new Date(d).toISOString().slice(0, 10);
 export function helpPage(
   v: Viewer,
   o: {
-    message?: string; ok?: boolean; sentToday: number; isClub: boolean;
+    message?: string; ok?: boolean; sentToday: number; isClub: boolean; scannerDown?: boolean;
     form?: { type?: string; app?: string; text?: string; adminsOnly?: boolean };
     own: Record<string, unknown>[]; files: Record<string, unknown>[]; replies: Record<string, unknown>[]; club: Record<string, unknown>[];
   },
 ): string {
   const opt = (value: string, label: string, sel: string | undefined): string => `<option value="${esc(value)}"${sel === value ? ' selected' : ''}>${esc(label)}</option>`;
   const own = o.own.map((r) => ({
-    typeLabel: HELP_TYPES[r.type as keyof typeof HELP_TYPES] ?? String(r.type), app: String(r.app), when: dayOf(r.created_at as Date), adminsOnly: !!r.admins_only,
+    typeLabel: HELP_TYPES[r.type as keyof typeof HELP_TYPES] ?? String(r.type), app: helpAppName(String(r.app)), when: dayOf(r.created_at as Date), adminsOnly: !!r.admins_only,
     statusLabel: STATUS_LABEL[String(r.status)] ?? String(r.status), text: String(r.body),
     files: o.files.filter((f) => f.request_id === r.id).map((f) => ({ name: String(f.name), stateLabel: FILE_LABEL[String(f.state)] ?? '' })),
     replies: o.replies.filter((x) => x.request_id === r.id).map((x) => ({ by: String(x.by), when: dayOf(x.at as Date), text: String(x.body) })),
@@ -245,14 +245,15 @@ export function helpPage(
     ...chrome(v, 'help'),
     message: o.message ?? '', messageColor: o.ok ? GOOD : BAD,
     typeOptions: Object.entries(HELP_TYPES).map(([k, l]) => opt(k, l, o.form?.type)).join(''),
-    appOptions: APPS_FOR_HELP.map((a) => opt(a, a, o.form?.app)).join(''),
+    appOptions: HELP_APPS.map((a) => opt(a.id, a.name, o.form?.app)).join(''),
     text: o.form?.text ?? '', adminsOnlyChecked: o.form?.adminsOnly ? 'checked' : '',
-    limit: DAILY_HELP_LIMIT, sentToday: o.sentToday, noOwn: own.length === 0, own,
+    scannerDown: !!o.scannerDown, limit: DAILY_HELP_LIMIT, sentToday: o.sentToday, noOwn: own.length === 0, own,
     isClub: o.isClub, noClub: clubOwn.length === 0, clubOwn,
   });
 }
 
-export interface Profile { displayName: string; realName: string; rollNo: string | null; year: number | null; branch: string | null; bio: string | null; github: string | null }
+export interface Profile { moodEmoji?: string | null; moodText?: string | null; displayName: string; realName: string; rollNo: string | null; year: number | null; branch: string | null; bio: string | null; github: string | null }
+export const moodLine = (p: Pick<Profile, 'moodEmoji' | 'moodText'>): string => [p.moodEmoji, p.moodText].filter(Boolean).join(' ');
 const studyLine = (p: Pick<Profile, 'year' | 'branch'>): string => (p.year && p.branch ? `Year ${studyYear(p.year)} · ${p.branch.toUpperCase()} · admitted ${p.year}` : '');
 
 export function accountPage(v: Viewer, o: { prefs: Record<'n1' | 'n2' | 'n3', boolean>; hasPassword: boolean; hasMfa: boolean; profile: Profile; places: Place[]; limit: number; installUrl: string | null; otherApps: { name: string; href: string }[]; message?: string }): string {
@@ -262,6 +263,8 @@ export function accountPage(v: Viewer, o: { prefs: Record<'n1' | 'n2' | 'n3', bo
   return render('account', {
     ...chrome(v, 'account'),
     message: o.message ?? '',
+    moodText: o.profile.moodText ?? '', moodNow: moodLine(o.profile), hasMood: !!(o.profile.moodEmoji || o.profile.moodText),
+    moodOptions: MOODS.map((m) => `<option value="${m}"${o.profile.moodEmoji === m ? ' selected' : ''}>${m}</option>`).join(''),
     displayName: o.profile.displayName,
     realName: o.profile.realName,
     rollNo: o.profile.rollNo ?? '',
@@ -299,7 +302,7 @@ export function editPage(v: Viewer, o: { message?: string; ok?: boolean; photoEn
 }
 
 export function peoplePage(v: Viewer, p: Profile & { sub: string; avatarV: number | null }): string {
-  return render('people', { ...chrome(v, 'none'), title: p.displayName, displayName: p.displayName, realName: p.realName, rollNo: p.rollNo ?? '', studyLine: studyLine(p), bio: p.bio ?? '', github: p.github ?? '', avatar: avatarHtml({ sub: p.sub, avatarV: p.avatarV, name: p.displayName }) });
+  return render('people', { ...chrome(v, 'none'), title: p.displayName, displayName: p.displayName, realName: p.realName, rollNo: p.rollNo ?? '', studyLine: studyLine(p), mood: moodLine(p), bio: p.bio ?? '', github: p.github ?? '', avatar: avatarHtml({ sub: p.sub, avatarV: p.avatarV, name: p.displayName }) });
 }
 
 export function choosePage(o: { csrf: string; places: Place[]; limit: number; installUrl: string | null; message: string }): string {

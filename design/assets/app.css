@@ -28,6 +28,7 @@ img{max-width:100%}
 @media (max-width:719px){
   .tb-in{padding:0 12px 0 16px;gap:8px}
   .tb nav{display:none}
+  .tb-in .mbtn{display:flex}
   .bb{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:30;height:60px;background:#fff;border-top:1px solid #E3E6E6;padding-bottom:env(safe-area-inset-bottom)}
   .bb a{flex:1;min-width:44px;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:#5B6363;text-decoration:none}
   .bb a.on{color:#0A4339;box-shadow:inset 0 3px 0 #1FAE98}
@@ -56,9 +57,9 @@ h1.t{margin:0;font-size:32px;line-height:40px;font-weight:700;color:#4A4A4A}
 .tokcard .rec b{color:#2B2B2B;font-weight:600}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
 @media (max-width:719px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{padding:12px;gap:8px;min-height:0}.tile .ic{width:34px;height:34px;border-radius:9px}.tile .ic svg{width:20px;height:20px}.tile b{font-size:14px}.tile p{font-size:12px;line-height:17px;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}}
-.tile{display:flex;flex-direction:column;gap:14px;padding:20px;background:#fff;border:1px solid #E3E6E6;border-top:4px solid var(--ac);border-radius:12px;text-decoration:none;color:#2B2B2B;min-height:150px;transition:box-shadow .15s,transform .15s}
-.tile:hover{box-shadow:0 6px 18px rgba(13,27,29,.08);transform:translateY(-2px)}
-.tile .ic{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--ac) 14%,#fff)}
+.tile{display:flex;flex-direction:column;gap:14px;padding:20px;background:#fff;border:1px solid #E3E6E6;border-radius:12px;text-decoration:none;color:#2B2B2B;min-height:140px;transition:border-color .15s,background .15s}
+.tile:hover{border-color:#C9CFCF;background:#FBFCFC}
+.tile .ic{width:44px;height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--ac) 12%,#fff)}
 .tile .ic svg{stroke:var(--ac)}
 .tile b{font-size:16px;color:#4A4A4A}
 .tile p{margin:4px 0 0;font-size:14px;line-height:22px;color:#5B6363}
@@ -170,3 +171,22 @@ textarea{font-family:inherit;font-size:16px;font-weight:400;width:100%;padding:1
 select{font-family:inherit;font-size:16px;height:44px;width:100%;padding:0 12px;border:1px solid #C9CFCF;border-radius:8px;background:#fff;color:#2B2B2B}
 input[type=file]{font-family:inherit;font-size:14px;max-width:100%}
 .pill{flex:none;font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;background:#C8EDE6;color:#0A4339}
+
+/* phone menu: works without JavaScript (the address #menu opens it, #  closes it); Escape is added by a small script */
+.mbtn{display:none;width:44px;height:44px;align-items:center;justify-content:center;border-radius:8px;color:#4A4A4A;flex:none;margin-left:-8px}
+.drawer{display:none}
+@media (max-width:719px){
+  .drawer:target{display:block;position:fixed;inset:0;z-index:50}
+  .drawer .ov{position:absolute;inset:0;background:rgba(13,27,29,.45)}
+  .drawer .sheet{position:absolute;top:0;bottom:0;left:0;width:min(84vw,320px);background:#fff;overflow-y:auto;padding:16px 12px 24px;display:flex;flex-direction:column;gap:4px;animation:slideIn 200ms ease-out both}
+  .drawer h3{margin:12px 12px 4px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#5B6363}
+  .drawer .sheet a,.drawer .sheet button{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border-radius:8px;color:#2B2B2B;text-decoration:none;font:600 15px 'Montserrat',Helvetica,Arial,sans-serif;background:none;border:0;cursor:pointer;width:100%;text-align:left}
+  .drawer .sheet a:hover,.drawer .sheet a:focus-visible,.drawer .sheet button:hover{background:#F6F8F8}
+  .drawer .ic{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--ac) 12%,#fff);flex:none}
+  .drawer .ic svg{stroke:var(--ac);width:18px;height:18px}
+  .drawer .sheet .close{align-self:flex-end;width:44px;min-height:44px;justify-content:center;padding:0}
+}
+@keyframes slideIn{from{transform:translateX(-24px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.drawer .sheet{animation:none}}
+.mood{display:inline-flex;align-self:flex-start;padding:6px 12px;border-radius:999px;background:#F6F8F8;border:1px solid #E3E6E6;font-size:14px;overflow-wrap:anywhere}
+.flist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:400;color:#4A4A4A}.flist:empty{display:none}

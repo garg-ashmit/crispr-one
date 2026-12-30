@@ -217,19 +217,19 @@ describe('help form', () => {
     const csrf = csrfOf((await me.b.req('GET', '/help')).body);
     const page = (await me.b.req('GET', '/help')).body;
     for (const t of ['Report a bug', 'Request or suggest a feature', 'Feedback', 'Only for admins']) expect(page).toContain(t);
-    expect((await submit(me.b, 'bad', { type: 'bug', app: 'Rentals', text: 'x' })).statusCode).toBe(403);
-    expect((await submit(me.b, csrf, { type: 'nope', app: 'Rentals', text: 'x' })).statusCode).toBe(400);
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'Rentals', text: '   ' })).statusCode).toBe(400);
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'Rentals', text: 'x' }, [{ name: 'evil.html', data: Buffer.from('<b>') }])).body).toContain('not accepted');
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'Rentals', text: 'x' }, [{ name: 'fake.png', data: Buffer.from('not a png at all') }])).body).toContain('does not look like');
-    expect((await submit(me.b, csrf, { type: 'bug', app: 'Rentals', text: 'x' }, Array.from({ length: 6 }, (_, i) => ({ name: `s${i}.png`, data: png })))).body).toContain('At most 5 files');
+    expect((await submit(me.b, 'bad', { type: 'bug', app: 'rentals', text: 'x' })).statusCode).toBe(403);
+    expect((await submit(me.b, csrf, { type: 'nope', app: 'rentals', text: 'x' })).statusCode).toBe(400);
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: '   ' })).statusCode).toBe(400);
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, [{ name: 'evil.html', data: Buffer.from('<b>') }])).body).toContain('not accepted');
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, [{ name: 'fake.png', data: Buffer.from('not a png at all') }])).body).toContain('does not look like');
+    expect((await submit(me.b, csrf, { type: 'bug', app: 'rentals', text: 'x' }, Array.from({ length: 6 }, (_, i) => ({ name: `s${i}.png`, data: png })))).body).toContain('At most 5 files');
     expect((await identity.query('SELECT count(*)::int AS n FROM help_requests WHERE user_id = $1', [me.id])).rows[0].n).toBe(0); // nothing half-saved
     const before = store.objects.size;
-    const ok = await submit(me.b, csrf, { type: 'feature', app: 'Course portal', text: 'Please add dark mode.', admins_only: '1' }, [{ name: 'shot.png', data: png }, { name: 'notes.txt', data: Buffer.from('hello') }]);
+    const ok = await submit(me.b, csrf, { type: 'feature', app: 'course-portal', text: 'Please add dark mode.', admins_only: '1' }, [{ name: 'shot.png', data: png }, { name: 'notes.txt', data: Buffer.from('hello') }]);
     expect(ok.statusCode).toBe(200);
     expect(ok.body).toContain('checked for viruses');
     const row = (await identity.query('SELECT id, type, app, admins_only, status FROM help_requests WHERE user_id = $1', [me.id])).rows[0];
-    expect(row).toMatchObject({ type: 'feature', app: 'Course portal', admins_only: true, status: 'open' });
+    expect(row).toMatchObject({ type: 'feature', app: 'course-portal', admins_only: true, status: 'open' });
     const files = (await identity.query('SELECT name, state, object_key FROM help_files WHERE request_id = $1 ORDER BY name', [row.id])).rows;
     expect(files.map((f) => [f.name, f.state])).toEqual([['notes.txt', 'waiting'], ['shot.png', 'waiting']]);
     expect(store.objects.size).toBe(before + 2);
@@ -240,15 +240,15 @@ describe('help form', () => {
     expect(mine).toContain('being checked');
     expect(mine).toContain('Open');
     // 5 a day
-    for (let i = 0; i < 4; i++) expect((await submit(me.b, csrf, { type: 'feedback', app: 'Other', text: `Note ${i}` })).statusCode).toBe(200);
-    const sixth = await submit(me.b, csrf, { type: 'feedback', app: 'Other', text: 'one more' });
+    for (let i = 0; i < 4; i++) expect((await submit(me.b, csrf, { type: 'feedback', app: 'other', text: `Note ${i}` })).statusCode).toBe(200);
+    const sixth = await submit(me.b, csrf, { type: 'feedback', app: 'other', text: 'one more' });
     expect(sixth.statusCode).toBe(429);
     expect(sixth.body).toContain('5 requests a day');
   });
 
   it('files are scanned: clean ones become ok, infected ones are refused and deleted, no scanner means they wait; requests go 90 days after done', async () => {
     const u = (await identity.query(`INSERT INTO users (display_name, email) VALUES ('S','scan@example.edu') RETURNING id`)).rows[0].id as string;
-    const req = (await identity.query(`INSERT INTO help_requests (user_id, type, app, body) VALUES ($1,'bug','Other','x') RETURNING id`, [u])).rows[0].id as string;
+    const req = (await identity.query(`INSERT INTO help_requests (user_id, type, app, body) VALUES ($1,'bug','other','x') RETURNING id`, [u])).rows[0].id as string;
     const add = async (name: string, body: string) => {
       const key = `dev/help/${req}/${randomUUID()}`;
       await store.put(key, Buffer.from(body), 'x');
@@ -314,6 +314,49 @@ describe('help form', () => {
     expect(checkFile('a.mp4', Buffer.concat([Buffer.alloc(4), Buffer.from('ftypmp42')]))).toMatchObject({ ok: true, video: true });
     expect(checkFile('big.png', Buffer.concat([png, Buffer.alloc(26 * 1024 * 1024)]))).toMatchObject({ ok: false });
     expect(checkFile('a.png', Buffer.alloc(0))).toMatchObject({ ok: false });
+  });
+});
+
+describe('Help page and mood', () => {
+  it('says before anybody attaches a file when the virus check is not reachable, and says nothing when it is', async () => {
+    const { resetScannerCache } = await import('../src/help/scan.js');
+    const me = await signIn(`${roll()}@example.edu`, 'Scan Note');
+    delete process.env.CLAMAV_HOST;
+    resetScannerCache();
+    expect((await me.b.req('GET', '/help')).body).toContain('The virus check is not available right now');
+    const server = net.createServer((sock) => { sock.on('data', () => sock.end('PONG\0')); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    process.env.CLAMAV_HOST = '127.0.0.1';
+    process.env.CLAMAV_PORT = String((server.address() as net.AddressInfo).port);
+    resetScannerCache();
+    try {
+      expect((await me.b.req('GET', '/help')).body).not.toContain('The virus check is not available');
+      expect((await me.b.req('GET', '/help')).body).toContain('Choose files'); // the same kind of button as for the photo
+    } finally {
+      server.close();
+      delete process.env.CLAMAV_HOST;
+      delete process.env.CLAMAV_PORT;
+      resetScannerCache();
+    }
+  });
+
+  it('a mood is one emoji from a fixed set and up to 40 characters, stays until changed or removed, and shows on the profile', async () => {
+    const r = roll();
+    const me = await signIn(`${r}@example.edu`, 'Mood Maker');
+    const viewer = await signIn(`${roll()}@example.edu`, 'Viewer V');
+    const csrf = csrfOf((await me.b.req('GET', '/account')).body);
+    expect((await me.b.req('POST', '/account/mood', { csrf, emoji: '💀', text: 'x' })).statusCode).toBe(400); // not in the set
+    expect((await me.b.req('POST', '/account/mood', { csrf, emoji: '📚', text: 'x'.repeat(41) })).statusCode).toBe(400);
+    expect((await me.b.req('POST', '/account/mood', { csrf: 'bad', emoji: '📚', text: 'Exam week' })).statusCode).toBe(403);
+    expect((await me.b.req('POST', '/account/mood', { csrf, emoji: '📚', text: 'Exam week', act: 'save' })).statusCode).toBe(302);
+    expect((await viewer.b.req('GET', `/people/${r}`)).body).toContain('📚 Exam week');
+    // no end time: a day later it is still there
+    await identity.query(`UPDATE users SET updated_at = now() - interval '40 days' WHERE id = $1`, [me.id]);
+    expect((await viewer.b.req('GET', `/people/${r}`)).body).toContain('Exam week');
+    expect((await me.b.req('GET', '/account')).body).toContain('Remove mood');
+    await me.b.req('POST', '/account/mood', { csrf, act: 'clear' });
+    expect((await viewer.b.req('GET', `/people/${r}`)).body).not.toContain('Exam week');
+    expect((await identity.query('SELECT mood_emoji, mood_text FROM users WHERE id = $1', [me.id])).rows[0]).toEqual({ mood_emoji: null, mood_text: null });
   });
 });
 

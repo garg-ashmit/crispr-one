@@ -22,6 +22,11 @@
         <sc-if value="{{p.canEnd}}"><form method="post" action="/account/places/end" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="handle" value="{{p.handle}}"><button class="btn" type="submit" style="min-height:40px">Sign out</button></form></sc-if></div></sc-for>
       <sc-if value="{{installUrl}}"><p class="fine">All of these on one computer? <a class="link" href="{{installUrl}}" rel="noopener">Install AuthBahn</a> and switch to device limits.</p></sc-if>
     </section>
+    <form class="card sec" method="post" action="/account/mood" style="background:#fff"><h2>Mood</h2>
+      <p class="fine">Shown on your profile. It stays until you change or remove it.<sc-if value="{{hasMood}}"> Now: <b>{{moodNow}}</b></sc-if></p>
+      <input type="hidden" name="csrf" value="{{csrf}}">
+      <div style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px"><label class="field">Emoji<select name="emoji"><option value="">none</option>{{{moodOptions}}}</select></label><label class="field">Words (40 at most)<input type="text" name="text" value="{{moodText}}" maxlength="40" placeholder="Exam week" autocomplete="off"></label></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn pri" type="submit" name="act" value="save">Save mood</button><sc-if value="{{hasMood}}"><button class="btn" type="submit" name="act" value="clear">Remove mood</button></sc-if></div></form>
     <section class="card sec"><h2>Notifications</h2>
       <sc-for list="{{prefs}}" as="n"><form method="post" action="/account/prefs" class="line" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="key" value="{{n.key}}"><div><b>{{n.label}}</b></div><button class="sw" type="submit" role="switch" aria-checked="{{n.on}}" aria-label="{{n.label}}" style="background:{{n.track}}"><i style="left:{{n.left}}"></i></button></form></sc-for>
     </section>

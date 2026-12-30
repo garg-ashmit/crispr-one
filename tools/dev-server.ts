@@ -8,6 +8,7 @@ import { createProvider } from '../src/oidc/provider.js';
 import { registerWeb } from '../src/web/portal.js';
 import { generateSecrets } from '../src/keygen.js';
 import { seedDevData } from '../src/seed.js';
+import { MemoryStore } from '../src/storage/store.js';
 
 const admin = process.env.TEST_PG_URL ?? 'postgres://postgres:test@localhost:54329/postgres';
 const PORT = Number(process.env.PORT ?? 18082);
@@ -27,6 +28,6 @@ const valkey = new Redis(process.env.TEST_VALKEY_URL ?? 'redis://localhost:63799
 await seedDevData(identity, ledger);
 const s = await generateSecrets();
 const provider = createProvider({ issuer, jwks: s.jwks, cookieKeys: s.cookieKeys, valkey, identity, portalBase: issuer, devClients: true });
-const app = buildApp('public', { logLevel: 'warn', checks: { identity, ledger }, outbox: ledger, web: (x) => registerWeb(x, { issuer, identity, ledger, valkey, provider, devFakeLogin: true, tokenExemptRoles: ['teacher'] }) });
+const app = buildApp('public', { logLevel: 'warn', checks: { identity, ledger }, outbox: ledger, web: (x) => registerWeb(x, { issuer, identity, ledger, valkey, provider, devFakeLogin: true, tokenExemptRoles: ['teacher'], store: new MemoryStore(), envName: 'dev' }) });
 await app.listen({ port: PORT, host: '127.0.0.1' });
 console.log('listening on', issuer);

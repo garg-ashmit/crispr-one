@@ -14,6 +14,7 @@ import { checkTicket, describeBrowser, DEVICE_LINK_DAYS, endSessions, handleOf, 
 import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from '../sessionPolicy.js';
 import { appUrl } from './apps.js';
 import { zip } from './dataExport.js';
+import { cleanMood } from '../people.js';
 import { registerHelp } from './help.js';
 import { registerSend } from './send.js';
 import { choosePage, inboxPage, accountPage, peoplePage, devicePage, type Profile, docsPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
@@ -201,6 +202,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     void reply.setCookie(name, id, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: ttl });
   };
 
+  app.get('/favicon.ico', async (_req, reply) => reply.header('Cache-Control', 'public, max-age=86400').type('image/png').send(assets.get('logo-on-light.png')!.data));
   app.get('/assets/:file', async (req, reply) => {
     const a = assets.get((req.params as { file: string }).file);
     if (!a) return reply.code(404).type('text/plain').send('not found');
@@ -760,12 +762,12 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   });
 
   const loadProfile = async (sub: string): Promise<Profile> => {
-    const r = await ctx.identity.query<{ display_name: string; real_name: string | null; roll_no: string | null; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null }>(
-      'SELECT display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url FROM users WHERE id = $1',
+    const r = await ctx.identity.query<{ display_name: string; real_name: string | null; roll_no: string | null; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null; mood_emoji: string | null; mood_text: string | null }>(
+      'SELECT display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url, mood_emoji, mood_text FROM users WHERE id = $1',
       [sub],
     );
     const u = r.rows[0];
-    return { displayName: u?.display_name ?? '', realName: u?.real_name ?? u?.display_name ?? '', rollNo: u?.roll_no ?? null, year: u?.roll_year ?? null, branch: u?.roll_branch ?? null, bio: u?.bio ?? null, github: u?.github_url ?? null };
+    return { displayName: u?.display_name ?? '', realName: u?.real_name ?? u?.display_name ?? '', rollNo: u?.roll_no ?? null, year: u?.roll_year ?? null, branch: u?.roll_branch ?? null, bio: u?.bio ?? null, github: u?.github_url ?? null, moodEmoji: u?.mood_emoji ?? null, moodText: u?.mood_text ?? null };
   };
   const placesFor = async (s: { sub: string; id: string; staff: boolean }) => placesOf(await liveSessions(ctx.valkey, s.sub), handleKey, s.id);
   /** The other apps that hold data about the person: a setting, "Name|https://address" separated by commas. */
@@ -779,7 +781,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     const s = await session(req, reply);
     if (!s) return reply;
     const [prefs, profile, places] = await Promise.all([getPrefs(ctx.identity, s.sub), loadProfile(s.sub), placesFor(s)]);
-    const msg = ({ ended: 'Signed out there.' } as Record<string, string>)[req.query.msg ?? ''];
+    const msg = ({ ended: 'Signed out there.', mood: 'Your mood was saved.' } as Record<string, string>)[req.query.msg ?? ''];
     return reply.type('text/html').send(
       accountPage(s, { prefs, hasPassword: await hasPassword(ctx.identity, s.sub), hasMfa: await hasSecondFactor(ctx.identity, s.sub), profile, places, limit: maxSessions(s.staff), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), otherApps: otherApps(), ...(msg ? { message: msg } : {}) }),
     );
@@ -795,13 +797,13 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   app.get<{ Params: { roll: string } }>('/people/:roll', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
-    const r = await ctx.identity.query<{ id: string; display_name: string; real_name: string | null; roll_no: string; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null; v: string | null }>(
-      `SELECT id, display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url, (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE roll_no = $1 AND status = 'active'`,
+    const r = await ctx.identity.query<{ id: string; display_name: string; real_name: string | null; roll_no: string; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null; mood_emoji: string | null; mood_text: string | null; v: string | null }>(
+      `SELECT id, display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url, mood_emoji, mood_text, (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE roll_no = $1 AND status = 'active'`,
       [req.params.roll.toLowerCase()],
     );
     const u = r.rows[0];
     if (!u) return reply.code(404).type('text/html').send(errorPage('Not found', 'There is no profile with that roll number.'));
-    return reply.type('text/html').send(peoplePage(s, { sub: u.id, avatarV: u.v ? Number(u.v) : null, displayName: u.display_name, realName: u.real_name ?? u.display_name, rollNo: u.roll_no, year: u.roll_year, branch: u.roll_branch, bio: u.bio, github: u.github_url }));
+    return reply.type('text/html').send(peoplePage(s, { sub: u.id, avatarV: u.v ? Number(u.v) : null, displayName: u.display_name, realName: u.real_name ?? u.display_name, rollNo: u.roll_no, year: u.roll_year, branch: u.roll_branch, bio: u.bio, github: u.github_url, moodEmoji: u.mood_emoji, moodText: u.mood_text }));
   });
 
   // ---- "Download my data": a ZIP with JSON and the photo. Needs a fresh sign-in (10 minutes) and works once an hour. Only Crispr One's own data. ----
@@ -851,6 +853,16 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       await ctx.valkey.del(`export:${s.sub}`); // a failed attempt does not use up the hour
       throw e;
     }
+  });
+
+  app.post<{ Body: { csrf?: string; emoji?: string; text?: string; act?: string } }>('/account/mood', async (req, reply) => {
+    const s = await session(req, reply);
+    if (!s) return reply;
+    if (!csrfOk(s, req.body?.csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
+    const m = req.body?.act === 'clear' ? { emoji: null, text: null } : cleanMood(req.body?.emoji, req.body?.text);
+    if (!m) return reply.code(400).type('text/html').send(errorPage('Bad request', 'Choose an emoji from the list and use at most 40 characters.'));
+    await ctx.identity.query('UPDATE users SET mood_emoji = $2, mood_text = $3, updated_at = now() WHERE id = $1', [s.sub, m.emoji, m.text]);
+    return reply.redirect('/account?msg=mood');
   });
 
   app.post<{ Body: { csrf?: string; handle?: string } }>('/account/places/end', async (req, reply) => {

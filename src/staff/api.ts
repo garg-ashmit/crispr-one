@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { hit } from '../auth/limits.js';
 import { hasSecondFactor } from '../auth/mfa.js';
-import { serveHeaders } from '../help/files.js';
+import { HELP_APPS, helpAppName, serveHeaders } from '../help/files.js';
 import type { ObjectStore } from '../storage/store.js';
 import { adminBook } from '../ledger/transfer.js';
 import { checkCode, decodeCursor, encodeCursor, person, problem, makeAuth, topRole, withIdempotency, UUID, type StaffDeps } from './common.js';
@@ -93,7 +93,7 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
   // ---- help requests ----
   const helpCols = `r.id AS rid, r.type, r.app, r.status, r.admins_only, r.created_at, r.body, u.id AS uid, u.roll_no, u.real_name, u.display_name, u.email, (SELECT count(*) FROM help_files f WHERE f.request_id = r.id) AS files`;
   const helpItem = (r: Record<string, unknown>) => ({
-    id: r.rid, type: r.type, app: r.app, status: r.status, admins_only: r.admins_only, created_at: (r.created_at as Date).toISOString(),
+    id: r.rid, type: r.type, app: r.app, app_name: helpAppName(String(r.app)), status: r.status, admins_only: r.admins_only, created_at: (r.created_at as Date).toISOString(),
     from: person({ ...(r as Parameters<typeof person>[0]), id: String(r.uid) }), excerpt: String(r.body).slice(0, 200), files: Number(r.files),
   });
   app.get<{ Querystring: Record<string, string> }>('/v1/staff/help', async (req, reply) => {
@@ -106,13 +106,13 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
     const n = limit(req.query.limit);
     const { rows } = await d.identity.query(
       `SELECT ${helpCols} FROM help_requests r JOIN users u ON u.id = r.user_id
-        WHERE ($1 OR NOT r.admins_only) AND ($2::text IS NULL OR r.status = $2) AND ($3::text IS NULL OR r.type = $3)
+        WHERE ($1 OR NOT r.admins_only) AND ($2::text IS NULL OR r.status = $2) AND ($3::text IS NULL OR r.type = $3) AND ($7::text IS NULL OR r.app = $7)
           AND ($4::timestamptz IS NULL OR (r.created_at, r.id) < ($4, $5::uuid)) ORDER BY r.created_at DESC, r.id DESC LIMIT $6`,
-      [s.admin, st ?? null, ty ?? null, cur?.t ?? null, cur?.id ?? randomUUID(), n + 1],
+      [s.admin, st ?? null, ty ?? null, cur?.t ?? null, cur?.id ?? randomUUID(), n + 1, req.query.app || null],
     );
     const page = rows.slice(0, n);
     const last = page[page.length - 1];
-    return reply.send({ items: page.map(helpItem), next_cursor: rows.length > n && last ? encodeCursor({ t: (last.created_at as Date).toISOString(), id: last.rid }) : null });
+    return reply.send({ items: page.map(helpItem), apps: HELP_APPS.map((a) => ({ id: a.id, name: a.name })), next_cursor: rows.length > n && last ? encodeCursor({ t: (last.created_at as Date).toISOString(), id: last.rid }) : null });
   });
 
   /** One request, or undefined (and the 404 is sent). An "only for admins" one does not exist for a moderator. */

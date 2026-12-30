@@ -262,7 +262,9 @@ describe('the portal, signed in through our own provider', () => {
     for (const p of pages) {
       expect(bar(p)).toBe(bar(pages[0]!));
       expect(p).toContain('href="/docs"');
-      if (p !== pages[2]) expect(p).not.toContain('Sign out'); // signing out lives on the account page
+      expect(p).toContain('id="menu"'); // the phone menu: works without a script (the address #menu opens it)
+      expect(p).toContain('href="#menu"');
+      expect(p.slice(p.indexOf('class="bb"'), p.indexOf('</nav>', p.indexOf('class="bb"')))).not.toContain('/docs'); // the bottom bar is Home, Tokens, Help
       expect(p).toContain('Central Research Initiative and Student Public Relations');
       expect(p.match(/<footer/g)).toHaveLength(1);
     }
@@ -295,8 +297,8 @@ describe('the portal, signed in through our own provider', () => {
     process.env.AUTHBAHN_WEB_URL = 'http://ab.example.org'; // http is refused outside localhost
     expect((await b.req('GET', '/')).body).not.toContain('<b>AuthBahn</b>');
     process.env.AUTHBAHN_WEB_URL = 'https://ab.example.org';
-    expect(home.body).toMatch(/--ac:#1FAE98[^>]*><div class="ic">/);
-    expect(home.body).toMatch(/--ac:#C77D1A/); // Rentals has its own colour
+    expect(home.body).toMatch(/--ac:#2E9C8B[^>]*><div class="ic">/);
+    expect(home.body).toMatch(/--ac:#A9854F/); // Rentals has its own colour
   });
 
   it('edit profile works: saves, shows everywhere, is audited and is CSRF-protected', async () => {

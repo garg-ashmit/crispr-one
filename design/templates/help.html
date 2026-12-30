@@ -7,7 +7,12 @@
       <label class="field">What is it about?<select name="type" required>{{{typeOptions}}}</select></label>
       <label class="field">Which app?<select name="app" required>{{{appOptions}}}</select></label>
       <label class="field">Your text<textarea name="text" rows="6" maxlength="4000" required>{{text}}</textarea></label>
-      <label class="field">Attachments (optional)<input type="file" name="files" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.pdf,.txt,.log,.md,.csv,.zip"><span class="fine" style="font-weight:400">Pictures, video, PDF, text or zip. At most 5 files, 25 MB each (video 100 MB). Files are checked for viruses before the team can open them.</span></label>
+      <div class="field">Attachments (optional)
+        <sc-if value="{{scannerDown}}"><div class="note" role="status"><b>The virus check is not available right now.</b> If you attach files they wait until it is back, and the team cannot open them before that. Your text is sent at once.</div></sc-if>
+        <input class="hide" type="file" id="hfiles" name="files" multiple data-list="hlist" accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.pdf,.txt,.log,.md,.csv,.zip">
+        <label for="hfiles" class="btn" tabindex="0" role="button" style="align-self:flex-start">Choose files</label>
+        <ul id="hlist" class="flist" aria-live="polite"></ul>
+        <span class="fine" style="font-weight:400">Pictures, video, PDF, text or zip. At most 5 files, 25 MB each (video 100 MB). Files are checked for viruses before the team can open them.</span></div>
       <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;min-height:44px"><input type="checkbox" name="admins_only" value="1" {{{adminsOnlyChecked}}} style="width:20px;height:20px;margin-top:2px"><span><b>Only for admins</b><br><span class="fine">Moderators will not see this request.</span></span></label>
       <button class="btn pri" type="submit">Send</button>
       <p class="fine">You can send {{limit}} requests a day. {{sentToday}} sent today.</p>

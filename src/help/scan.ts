@@ -40,6 +40,32 @@ export class Clamd implements Scanner {
   }
 }
 
+/** Asks the scanner whether it is there (clamd PING). */
+export function clamPing(host: string, port: number, timeoutMs = 2000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    let out = '';
+    const done = (v: boolean) => { s.destroy(); resolve(v); };
+    s.setTimeout(timeoutMs, () => done(false));
+    s.on('error', () => done(false));
+    s.on('data', (d) => (out += d.toString('utf8')));
+    s.on('end', () => done(/PONG/.test(out)));
+    s.on('connect', () => s.write('zPING\0'));
+  });
+}
+
+let cached: { at: number; up: boolean } | undefined;
+/** Is the virus scanner reachable now? Looked at most every 30 seconds. No CLAMAV_HOST setting = not reachable. */
+export async function scannerUp(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const host = (env.CLAMAV_HOST ?? '').trim();
+  if (!host) return false;
+  if (cached && Date.now() - cached.at < 30_000) return cached.up;
+  const up = await clamPing(host, Number(env.CLAMAV_PORT) || 3310);
+  cached = { at: Date.now(), up };
+  return up;
+}
+export const resetScannerCache = (): void => { cached = undefined; };
+
 /** Takes files that wait, scans them one by one, marks them ok or refused. Returns how many were decided. */
 export async function scanWaiting(identity: Pool, store: ObjectStore, scanner: Scanner, limit = 20): Promise<number> {
   const { rows } = await identity.query<{ id: string; object_key: string }>(`SELECT id, object_key FROM help_files WHERE state = 'waiting' ORDER BY created_at LIMIT $1`, [limit]);

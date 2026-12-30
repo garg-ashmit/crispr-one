@@ -239,7 +239,7 @@ describe('moderators (admins, with a code)', () => {
 
 describe('help requests', () => {
   async function request(userId: string, o: { admins?: boolean; type?: string } = {}) {
-    return (await identity.query(`INSERT INTO help_requests (user_id, type, app, body, admins_only) VALUES ($1,$2,'Rentals',$3,$4) RETURNING id`, [userId, o.type ?? 'bug', 'It broke. '.repeat(40), !!o.admins])).rows[0].id as string;
+    return (await identity.query(`INSERT INTO help_requests (user_id, type, app, body, admins_only) VALUES ($1,$2,'rentals',$3,$4) RETURNING id`, [userId, o.type ?? 'bug', 'It broke. '.repeat(40), !!o.admins])).rows[0].id as string;
   }
   it('moderators never see "only for admins" requests (404, and not in the numbers); text, files and replies; a file opens only after the scan', async () => {
     const mod = await user(['moderator'], { factor: true });
@@ -254,6 +254,12 @@ describe('help requests', () => {
     expect(ids(await call('GET', '/v1/staff/help', tm))).not.toContain(secret);
     expect(ids(await call('GET', '/v1/staff/help', ta))).toContain(secret);
     expect(ids(await call('GET', '/v1/staff/help?type=bug&status=open', ta))).not.toContain(secret);
+    // S11: the filter "app" takes the short id; empty = all; an unknown id = an empty list, not an error; the answer names the apps
+    expect(ids(await call('GET', '/v1/staff/help?app=rentals', tm))).toContain(open);
+    expect(ids(await call('GET', '/v1/staff/help?app=git', tm))).toEqual([]);
+    expect((await call('GET', '/v1/staff/help?app=nonsense', tm)).json()).toMatchObject({ items: [] });
+    expect(ids(await call('GET', '/v1/staff/help?app=', tm))).toContain(open);
+    expect((await call('GET', '/v1/staff/help', tm)).json().apps).toContainEqual({ id: 'rentals', name: 'Rentals' });
     expect((await call('GET', `/v1/staff/help/${secret}`, tm)).statusCode).toBe(404);
     expect((await call('POST', `/v1/staff/help/${secret}/reply`, tm, { text: 'hi' })).statusCode).toBe(404);
     expect((await call('POST', `/v1/staff/help/${secret}/status`, tm, { status: 'done' })).statusCode).toBe(404);
@@ -267,7 +273,7 @@ describe('help requests', () => {
     expect(JSON.stringify(sumAdmin)).not.toContain('Help Er');
 
     const item = (await call('GET', '/v1/staff/help', tm)).json().items.find((i: { id: string }) => i.id === open);
-    expect(item).toMatchObject({ type: 'bug', app: 'Rentals', status: 'open', admins_only: false, files: 0, from: { roll_no: 'bt25cse040', real_name: 'Help Er', email: who.email } });
+    expect(item).toMatchObject({ type: 'bug', app: 'rentals', status: 'open', admins_only: false, files: 0, from: { roll_no: 'bt25cse040', real_name: 'Help Er', email: who.email } });
     expect(item.excerpt.length).toBeLessThanOrEqual(200);
 
     // files: nothing opens before the scan
