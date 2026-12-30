@@ -241,7 +241,9 @@ describe('the portal, signed in through our own provider', () => {
       else expect(home.body).toContain('You are never limited by tokens');
       for (const t of ['Course portal', 'AuthBahn', 'Git', 'Rentals', 'Campus Drop', 'TechPulse']) expect(home.body).toContain(`<b>${t}</b>`);
       expect(home.body.includes('<b>Moderator portal</b>')).toBe(e.moderation); // staff only
-      for (const t of ['Files', 'Game Lobbies', 'Vanika', 'Coming soon']) expect(home.body).not.toContain(t); // no tile without a link
+      for (const t of ['Files', 'Game Lobbies']) expect(home.body).not.toContain(t); // no tile without a link ...
+      expect(home.body).toContain('<b>Vanika</b>'); // ... except Vanika, which says "Coming soon" and is not a link
+      expect(home.body).toContain('<div class="tile soon"');
     });
   }
 
@@ -264,13 +266,32 @@ describe('the portal, signed in through our own provider', () => {
       expect(p).toContain('href="/docs"');
       expect(p).toContain('id="menu"'); // the phone menu: works without a script (the address #menu opens it)
       expect(p).toContain('href="#menu"');
-      expect(p.slice(p.indexOf('class="bb"'), p.indexOf('</nav>', p.indexOf('class="bb"')))).not.toContain('/docs'); // the bottom bar is Home, Tokens, Help
+      const bb = p.slice(p.indexOf('class="bb"'), p.indexOf('</nav>', p.indexOf('class="bb"')));
+      expect(bb).not.toContain('/docs'); // the bottom bar is Home, Tokens, Help, Account
+      expect(bb.match(/<a /g)).toHaveLength(4);
+      expect(bb).toContain('href="/account"');
       expect(p).toContain('Central Research Initiative and Student Public Relations');
       expect(p.match(/<footer/g)).toHaveLength(1);
     }
     expect(pages[0]).toMatch(/<a href="\/" class="on" aria-current="page">Home</); // the current page is marked
     expect(pages[1]).toMatch(/<a href="\/tokens" class="on" aria-current="page">Tokens</);
     expect(pages[2]).toContain('action="/logout"');
+    // the account page has no Sign out at the bottom: the current browser's row has its own button
+    expect(pages[2]).toContain('Sign out of this browser');
+    expect(pages[2]).toMatch(/class="line place here"/);
+    const acc = pages[2]!;
+    expect(acc.slice(acc.lastIndexOf('</section>'), acc.indexOf('</main>'))).not.toContain('Sign out');
+  });
+
+  it('the Documentation page has the three finished pictures inline, the contents list names them, and nothing private', async () => {
+    const { b } = await portalLogin(app, DEV_USERS[0].id);
+    const d = (await b.req('GET', '/docs')).body;
+    expect(d.match(/<svg /g)!.length).toBeGreaterThanOrEqual(3);
+    for (const t of ['System design of Crispr One', 'How an app goes live', 'The server']) { expect(d).toContain(`<h2>${t}</h2>`); expect(d).toContain(`>${t}</a>`); }
+    for (const t of ['Node.js and Fastify', 'PostgreSQL', 'Valkey (Redis-compatible)', 'Garage', 'RabbitMQ', 'ClamAV', 'Nginx']) expect(d).toContain(`<b>${t}</b>`);
+    expect(d.match(/Swipe to see everything/g)).toHaveLength(3);
+    expect(d).toContain('This machine has been up for');
+    expect(d).not.toMatch(/How an app goes live<\/text>.*Docker 2|\b\d{1,3}(\.\d{1,3}){3}\b/);
   });
 
   it('builds the home tiles from the service_tiles table, so apps can be added later', async () => {

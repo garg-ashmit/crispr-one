@@ -35,3 +35,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON help_requests, help_files, help_replies,
 GRANT INSERT (user_id, kind, title, body, source_event_id) ON notices TO crisper_identity_app;
 -- Who decided and when, for name-style accounts.
 GRANT UPDATE (roles, approval, decided_at, decided_by, updated_at) ON users TO crisper_identity_app;
+
+-- The button switches of the apps (S12): the running app reads them and the staff API changes them.
+GRANT SELECT, INSERT, UPDATE ON app_switches TO crisper_identity_app;

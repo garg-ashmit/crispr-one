@@ -14,6 +14,8 @@ export interface Tile {
   dataUrl: string | null;
   /** Accent colour of the tile (a #rrggbb value). */
   accent: string;
+  /** "Coming soon": the tile is shown but is not a link (no address yet, or an admin switched it). */
+  soon: boolean;
 }
 
 /**
@@ -28,7 +30,21 @@ export const APP_META: Record<string, { env: string; name: string; description: 
   git: { env: 'CAMPUS_GIT_URL', name: 'Git', description: 'College git for your projects.', accent: '#B0705A' },
   authbahn: { env: 'AUTHBAHN_WEB_URL', name: 'AuthBahn', description: 'Campus access sessions. Spend tokens for time and speed.', accent: '#2E9C8B' },
   moderation: { env: 'MODERATOR_PORTAL_URL', name: 'Moderator portal', description: 'Review uploads, people and help requests.', accent: '#66706F' },
+  // The only tile that is shown before it has an address: then it says "Coming soon".
+  vanika: { env: 'VANIKA_URL', name: 'Vanika', description: 'Animals, trees and plants of our campus.', accent: '#6E9A5B', icon: 'vanika' },
 };
+/** Apps that show a "Coming soon" tile while they have no address. All others stay hidden until they have one. */
+export const SHOWN_WITHOUT_ADDRESS = new Set(['vanika']);
+
+/** What an admin switched (STAFF_API S12): app id -> 'on' | 'soon'. */
+export async function appSwitches(pool: Pool): Promise<Map<string, 'on' | 'soon'>> {
+  try {
+    const { rows } = await pool.query<{ app_id: string; state: 'on' | 'soon' }>('SELECT app_id, state FROM app_switches');
+    return new Map(rows.map((r) => [r.app_id, r.state]));
+  } catch {
+    return new Map(); // the table is new: an older database simply has no switches
+  }
+}
 const DEFAULT_ACCENT = '#2E9C8B';
 
 /** An address from a setting; anything else (not https, or http outside localhost) counts as not set. */
@@ -49,11 +65,12 @@ export function appUrl(env: NodeJS.ProcessEnv, name: string): string | null {
  * A tile is shown if it is not hidden and the user has one of its required roles (admins see them all).
  */
 export async function tilesFor(pool: Pool, roles: readonly string[]): Promise<Tile[]> {
-  const { rows } = await pool.query<Omit<Tile, 'accent'> & { required_roles: string[] }>(
+  const { rows } = await pool.query<Omit<Tile, 'accent' | 'soon'> & { required_roles: string[] }>(
     `SELECT slug, name, description, icon, url, status, required_roles, show_in_nav AS "showInNav", data_label AS "dataLabel", data_url AS "dataUrl"
        FROM service_tiles WHERE status <> 'hidden' ORDER BY sort_order, name`,
   );
   const isAdmin = roles.includes('admin');
+  const switches = await appSwitches(pool);
   const all = rows.map((r) => ({ ...r }));
   const have = new Set(all.map((r) => r.slug));
   // Known apps that have no row yet come after the others.
@@ -64,8 +81,10 @@ export async function tilesFor(pool: Pool, roles: readonly string[]): Promise<Ti
   for (const r of all) {
     const m = APP_META[r.slug];
     const fromSetting = m ? appUrl(process.env, m.env) : null;
-    const t: Tile & { required_roles: string[] } = { ...r, accent: m?.accent ?? DEFAULT_ACCENT, ...(m ? { name: m.name, description: m.description } : {}), ...(fromSetting ? { url: fromSetting, status: 'live' as const } : {}) };
-    if (t.status !== 'live' || !t.url) continue; // no tile without a link
+    const address = fromSetting ?? (r.status === 'live' ? r.url : null);
+    const soon = !address || switches.get(r.slug) === 'soon';
+    const t: Tile & { required_roles: string[] } = { ...r, accent: m?.accent ?? DEFAULT_ACCENT, ...(m ? { name: m.name, description: m.description } : {}), url: soon ? null : address, status: soon ? 'coming_soon' : 'live', soon };
+    if (!address && !SHOWN_WITHOUT_ADDRESS.has(r.slug)) continue; // no tile without a link, except Vanika
     if (t.required_roles.length && !isAdmin && !t.required_roles.some((x) => roles.includes(x))) continue;
     out.push(t);
   }

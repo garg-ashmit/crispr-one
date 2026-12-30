@@ -131,7 +131,7 @@ details.pw form{display:flex;flex-direction:column;gap:14px}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .facts div{padding:14px 16px;border:1px solid #E3E6E6;border-radius:10px;background:#F6F8F8;font-size:14px}
 .facts b{display:block;font-size:12px;color:#5B6363;margin-bottom:4px;text-transform:uppercase;letter-spacing:.06em}
-@media (max-width:860px){.doc{grid-template-columns:1fr;gap:16px}.doc nav{position:static;flex-direction:row;flex-wrap:wrap;gap:6px}.doc nav a{border:1px solid #E3E6E6;padding:6px 12px}}
+@media (max-width:860px){.doc{grid-template-columns:minmax(0,1fr);gap:16px}.doc nav{position:static;flex-direction:row;flex-wrap:wrap;gap:6px}.doc nav a{border:1px solid #E3E6E6;padding:6px 12px}}
 
 /* tokens, inbox */
 .two{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
@@ -190,3 +190,27 @@ input[type=file]{font-family:inherit;font-size:14px;max-width:100%}
 @media (prefers-reduced-motion:reduce){.drawer .sheet{animation:none}}
 .mood{display:inline-flex;align-self:flex-start;padding:6px 12px;border-radius:999px;background:#F6F8F8;border:1px solid #E3E6E6;font-size:14px;overflow-wrap:anywhere}
 .flist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:400;color:#4A4A4A}.flist:empty{display:none}
+
+/* coming soon tiles, current place, docs pictures */
+.tile.soon{opacity:.85;background:#F6F8F8;cursor:default}
+.tile.soon:hover{border-color:#E3E6E6;background:#F6F8F8}
+.tile .chip{display:inline-block;margin-top:8px;padding:2px 10px;border-radius:999px;background:#fff;border:1px solid #C9CFCF;font-size:12px;font-weight:600;color:#5B6363}
+.drawer .sheet .soonrow{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;font:600 15px 'Montserrat',Helvetica,Arial,sans-serif;color:#5B6363}
+.drawer .sheet .soonrow small{margin-left:auto;font-size:12px;font-weight:600;color:#5B6363}
+.place.here{background:#E8F7F4;border:1px solid #C8EDE6;border-radius:10px;padding:10px 12px}
+.pic{margin:0;display:flex;flex-direction:column;gap:6px}
+.pic .scroll{border-radius:12px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+.pic .scroll svg{display:block;width:100%;height:auto}
+@media (max-width:719px){.pic .scroll svg{min-width:1000px}}
+.pic.thin .scroll{border:1px solid #C9CFCF}
+.pic .swipe{display:none;font-size:12px;color:#5B6363}
+@media (max-width:719px){.pic .swipe{display:block}}
+.tools{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px 24px}
+.tools li{font-size:14px;line-height:22px}
+.tools b{color:#2B2B2B}
+@media (prefers-reduced-motion:reduce){.dot{display:none}}
+.doc>div,.pic,.pic .scroll{min-width:0;max-width:100%}
+.cols>*{min-width:0}
+.flist li,.sec .fine{overflow-wrap:anywhere}
+/* the hidden file box sat inside .field and took its width:100% and padding, so it reached past the screen edge on phones */
+.field input.hide{width:1px;height:1px;padding:0;border:0;margin:0}

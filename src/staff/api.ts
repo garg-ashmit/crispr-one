@@ -4,6 +4,7 @@ import { hit } from '../auth/limits.js';
 import { hasSecondFactor } from '../auth/mfa.js';
 import { HELP_APPS, helpAppName, serveHeaders } from '../help/files.js';
 import type { ObjectStore } from '../storage/store.js';
+import { APP_META, appSwitches, appUrl } from '../web/apps.js';
 import { adminBook } from '../ledger/transfer.js';
 import { checkCode, decodeCursor, encodeCursor, person, problem, makeAuth, topRole, withIdempotency, UUID, type StaffDeps } from './common.js';
 import { audit, notify } from './notify.js';
@@ -326,6 +327,34 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
       const what = r.kind === 'tokens' ? 'tokens' : r.kind === 'machine' ? 'a permanent Linux machine' : 'hosting';
       await notify(d.identity, r.user_id, 'club_decision', b.decision === 'yes' ? `Your request for ${what} was approved` : `Your request for ${what} was not approved`, text || (b.decision === 'yes' ? (tokens ? `${r.amount} tokens were added to your balance.` : 'The team will set it up by hand and write to you.') : 'The team did not approve it this time.'));
       return { status: 200, body: { id: r.id, decision: b.decision } };
+    });
+  });
+
+  // ---- the app buttons (S12): on, or "Coming soon" (not a link). Only the button changes; the app keeps running. ----
+  const appRows = async () => {
+    const sw = await appSwitches(d.identity);
+    return Object.entries(APP_META).map(([id, m]) => {
+      const has = !!appUrl(process.env, m.env);
+      return { id, name: m.name, state: (sw.get(id) ?? (has ? 'on' : 'soon')) as 'on' | 'soon', has_address: has };
+    });
+  };
+  app.get('/v1/staff/apps', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return reply.send({ items: await appRows() });
+  });
+  app.post<{ Params: { id: string }; Body: { state?: string } }>('/v1/staff/apps/:id', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const m = Object.hasOwn(APP_META, req.params.id) ? APP_META[req.params.id] : undefined;
+      const state = body(req).state;
+      if (!m) return refuse(problem(reply, req, 404, 'not_found', 'There is no such app.'));
+      if (state !== 'on' && state !== 'soon') return refuse(problem(reply, req, 422, 'invalid_request', 'The state is "on" or "soon".'));
+      if (state === 'on' && !appUrl(process.env, m.env)) return refuse(problem(reply, req, 409, 'no_address', 'This app has no address in the settings yet.'));
+      await d.identity.query(`INSERT INTO app_switches (app_id, state, changed_by) VALUES ($1,$2,$3) ON CONFLICT (app_id) DO UPDATE SET state = EXCLUDED.state, changed_by = EXCLUDED.changed_by, changed_at = now()`, [req.params.id, state, s.id]);
+      await audit(d.identity, s.id, 'app.switch', req.params.id, { state });
+      return { status: 200, body: { id: req.params.id, name: m.name, state, has_address: !!appUrl(process.env, m.env) } };
     });
   });
 }

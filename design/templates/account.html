@@ -18,8 +18,8 @@
     </section>
     <section class="card sec"><h2>Where you are signed in</h2>
       <p class="fine">{{placesText}}</p>
-      <sc-for list="{{places}}" as="p"><div class="line"><div><b>{{p.label}}</b><span class="fine">{{p.kind}} · since {{p.when}}<sc-if value="{{p.current}}"> · this one</sc-if></span></div>
-        <sc-if value="{{p.canEnd}}"><form method="post" action="/account/places/end" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="handle" value="{{p.handle}}"><button class="btn" type="submit" style="min-height:40px">Sign out</button></form></sc-if></div></sc-for>
+      <sc-for list="{{places}}" as="p"><div class="line place{{p.cls}}"><div><b>{{p.label}}</b><span class="fine">{{p.kind}} · since {{p.when}}<sc-if value="{{p.current}}"> · you are here</sc-if></span></div>
+        <sc-if value="{{p.current}}"><form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn pri" type="submit" style="min-height:40px">{{p.endText}}</button></form></sc-if><sc-if value="{{p.canEnd}}"><form method="post" action="/account/places/end" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="handle" value="{{p.handle}}"><button class="btn" type="submit" style="min-height:40px">Sign out</button></form></sc-if></div></sc-for>
       <sc-if value="{{installUrl}}"><p class="fine">All of these on one computer? <a class="link" href="{{installUrl}}" rel="noopener">Install AuthBahn</a> and switch to device limits.</p></sc-if>
     </section>
     <form class="card sec" method="post" action="/account/mood" style="background:#fff"><h2>Mood</h2>
@@ -36,5 +36,5 @@
       <sc-if value="{{hasOther}}"><p class="fine">Other apps keep their own data:</p><sc-for list="{{otherApps}}" as="o"><a class="link" href="{{o.href}}" rel="noopener">{{o.name}}</a></sc-for></sc-if>
     </section>
   </div>
-  <form method="post" action="/logout" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn" type="submit" style="min-width:200px">Sign out</button></form></div></main>
+</div></main>
 {{{footer}}}</body></html>

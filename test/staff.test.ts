@@ -15,6 +15,7 @@ import { MemoryStore } from '../src/storage/store.js';
 import { RESOURCE } from '../src/oidc/provider.js';
 import { MFA_ACR } from '../src/web/mfa.js';
 import { runJob } from '../src/staff/tokens.js';
+import { tilesFor } from '../src/web/apps.js';
 
 const ISSUER = 'http://localhost:18080';
 let identity: Pool, ledger: Pool, valkey: Redis, app: FastifyInstance;
@@ -439,5 +440,44 @@ describe('club requests', () => {
     expect(list2.items.map((i: { id: string }) => i.id)).not.toContain(tok);
     expect((await call('POST', `/v1/staff/clubs/requests/${randomUUID()}/decision`, t, { decision: 'no' })).statusCode).toBe(404);
     expect((await call('POST', `/v1/staff/clubs/requests/${mach}/decision`, t, { decision: 'maybe' })).statusCode).toBe(422);
+  });
+});
+
+describe('app buttons (S12): on, or "Coming soon"', () => {
+  it('admins list and switch; "soon" is a tile without a link; "on" needs an address; only admins; Vanika is "soon" until it has an address', async () => {
+    const admin = await user(['admin']);
+    const mod = await user(['moderator']);
+    const keep = { rent: process.env.RENTAL_URL, vanika: process.env.VANIKA_URL };
+    try {
+      process.env.RENTAL_URL = 'https://rent.example.org';
+      delete process.env.VANIKA_URL;
+      const a = await token(admin.id);
+      expect((await call('GET', '/v1/staff/apps', await token(mod.id))).statusCode).toBe(403);
+      const list = (await call('GET', '/v1/staff/apps', a)).json().items as { id: string; state: string; has_address: boolean }[];
+      expect(list.find((x) => x.id === 'rentals')).toMatchObject({ state: 'on', has_address: true });
+      expect(list.find((x) => x.id === 'vanika')).toMatchObject({ state: 'soon', has_address: false });
+      expect((await call('POST', '/v1/staff/apps/vanika', a, { state: 'on' })).json().code).toBe('no_address'); // 409
+      expect((await call('POST', '/v1/staff/apps/nothing', a, { state: 'on' })).statusCode).toBe(404);
+      expect((await call('POST', '/v1/staff/apps/rentals', a, { state: 'maybe' })).statusCode).toBe(422);
+      expect((await call('POST', '/v1/staff/apps/rentals', await token(mod.id), { state: 'soon' })).statusCode).toBe(403);
+
+      const rentals = async () => (await tilesFor(identity, ['admin'])).find((t) => t.slug === 'rentals')!;
+      expect(await rentals()).toMatchObject({ soon: false, url: 'https://rent.example.org' });
+      const r = await call('POST', '/v1/staff/apps/rentals', a, { state: 'soon' });
+      expect(r.statusCode).toBe(200);
+      expect(await rentals()).toMatchObject({ soon: true, url: null }); // at once, no link
+      expect((await call('GET', '/v1/staff/apps', a)).json().items.find((x: { id: string }) => x.id === 'rentals').state).toBe('soon');
+      expect((await identity.query(`SELECT count(*) AS n FROM audit_log WHERE action = 'app.switch' AND actor = $1`, [admin.id])).rows[0].n).toBe('1');
+      expect((await call('POST', '/v1/staff/apps/rentals', a, { state: 'on' })).statusCode).toBe(200);
+      expect(await rentals()).toMatchObject({ soon: false });
+
+      // Vanika: shown without an address as "soon"; with an address it is a link
+      expect((await tilesFor(identity, ['student'])).find((t) => t.slug === 'vanika')).toMatchObject({ soon: true, url: null, name: 'Vanika', description: 'Animals, trees and plants of our campus.' });
+      process.env.VANIKA_URL = 'https://vanika.example.org';
+      expect((await tilesFor(identity, ['student'])).find((t) => t.slug === 'vanika')).toMatchObject({ soon: false, url: 'https://vanika.example.org' });
+    } finally {
+      for (const [k, v] of [['RENTAL_URL', keep.rent], ['VANIKA_URL', keep.vanika]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      await identity.query('DELETE FROM app_switches');
+    }
   });
 });

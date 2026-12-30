@@ -9,6 +9,6 @@
   </div></sc-if>
   <sc-if value="{{noTokens}}"><div class="card"><p class="lead" style="font-size:14px">Teacher accounts are not part of the token system. You are never limited by tokens.</p></div></sc-if>
   <sc-if value="{{noTiles}}"><div class="card"><p class="lead">No apps are connected yet.</p></div></sc-if>
-  <div class="tiles"><sc-for list="{{tiles}}" as="t"><a class="tile" href="{{t.href}}" rel="noopener" style="--ac:{{t.accent}}"><div class="ic">{{{t.icon}}}</div><div><b>{{t.name}}</b><p>{{t.description}}</p></div></a></sc-for></div>
+  <div class="tiles"><sc-for list="{{tiles}}" as="t"><sc-if value="{{t.live}}"><a class="tile" href="{{t.href}}" rel="noopener" style="--ac:{{t.accent}}"><div class="ic">{{{t.icon}}}</div><div><b>{{t.name}}</b><p>{{t.description}}</p></div></a></sc-if><sc-if value="{{t.soon}}"><div class="tile soon" style="--ac:{{t.accent}}"><div class="ic">{{{t.icon}}}</div><div><b>{{t.name}}</b><p>{{t.description}}</p><span class="chip">Coming soon</span></div></div></sc-if></sc-for></div>
 </div></main>
 {{{footer}}}</body></html>
