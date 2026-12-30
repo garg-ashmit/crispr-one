@@ -11,7 +11,7 @@ import { activity, balance, totalsByApp } from '../ledger/ledger.js';
 import { loadUser, PORTAL_CLIENT } from '../oidc/provider.js';
 import { DEV_USERS } from '../seed.js';
 import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from '../sessionPolicy.js';
-import { inboxPage, accountPage, aboutPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
+import { inboxPage, accountPage, docsPage, helpPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
 import { getPrefs, PREF_KEYS, setPref, tilesFor, type PrefSlot, type Tile } from './apps.js';
 import { isTokenExempt } from '../ledger/exempt.js';
 import { ipAllowed, parseAllowList } from './net.js';
@@ -110,7 +110,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'no-referrer');
     if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store'); // pages are never cached; fonts, logos and photos set their own
-    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'");
   });
 
   // ---- the OIDC provider itself: the raw request goes to the library untouched ----
@@ -141,11 +141,14 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     }
   };
 
-  app.get<{ Params: { uid: string }; Querystring: { step?: string } }>('/interaction/:uid', async (req, reply) => {
+  app.get<{ Params: { uid: string } }>('/interaction/:uid', async (req, reply) => {
     const details = await interaction(req, reply);
     if (!details) return reply;
     if (details.prompt.name === 'login') {
-      return reply.type('text/html').send(signInPage({ uid: details.uid, step: req.query.step === 'signup' ? 'signup' : 'signin', devUsers: devLoginFor(req) ? DEV_USERS : undefined }));
+      // The short intro plays once per browser: a plain cookie says it has been seen (no script is needed, none is allowed).
+      const intro = !req.cookies.crispr_intro;
+      if (intro) void reply.setCookie('crispr_intro', '1', { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: 60 * 60 * 24 * 365 });
+      return reply.type('text/html').send(signInPage({ uid: details.uid, devUsers: devLoginFor(req) ? DEV_USERS : undefined, intro }));
     }
     if (details.prompt.name === 'consent') {
       // First-party clients only: consent is granted automatically.
@@ -399,7 +402,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       intro: 'Enter your e-mail address and we will send you a 6-digit code.',
       ...(message ? { message } : {}),
       action: `/interaction/${enc(uid)}/forgot`,
-      fields: [{ name: 'email', label: 'College e-mail', type: 'email', value: email, autocomplete: 'email', placeholder: 'name@example.edu' }],
+      fields: [{ name: 'email', label: 'College e-mail', type: 'email', value: email, autocomplete: 'email' }],
       submit: 'Send me a code',
       links: [{ href: `/interaction/${enc(uid)}`, label: 'Back to sign in' }],
     });
@@ -850,10 +853,16 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   app.get('/info', async (_req, reply) => reply.type('text/html').send(infoPage()));
   app.get('/privacy', async (_req, reply) => reply.type('text/html').send(privacyPage()));
 
-  app.get('/about', async (req, reply) => {
+  app.get('/about', async (_req, reply) => reply.redirect('/docs'));
+  app.get('/docs', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
-    return reply.type('text/html').send(aboutPage(s));
+    return reply.type('text/html').send(docsPage(s));
+  });
+  app.get('/help', async (req, reply) => {
+    const s = await session(req, reply);
+    if (!s) return reply;
+    return reply.type('text/html').send(helpPage(s));
   });
 
   app.post<{ Body: { csrf?: string } }>('/logout', async (req, reply) => {

@@ -114,7 +114,7 @@ describe('the sign-in page', () => {
     expect(page.res.body).toContain(`action="/interaction/${uid}/login"`);
     expect(page.res.body).toContain(`href="/interaction/${uid}/forgot"`);
     expect(page.res.body).toContain(`href="/interaction/${uid}/google"`);
-    expect(page.res.body).toMatch(/<button type="submit"[^>]*>Sign in<\/button>/);
+    expect(page.res.body).toMatch(/<button class="btn" type="submit">Sign in<\/button>/);
     expect(page.res.body).toContain('name="password"');
   });
 });

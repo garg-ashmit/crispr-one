@@ -23,7 +23,7 @@ export const icon = (key: string, size: number): string =>
 
 export const assets = new Map<string, { type: string; data: Buffer }>();
 for (const f of readdirSync(path.join(ROOT, 'assets'))) {
-  assets.set(f, { type: f.endsWith('.woff2') ? 'font/woff2' : 'image/png', data: readFileSync(path.join(ROOT, 'assets', f)) });
+  assets.set(f, { type: f.endsWith('.woff2') ? 'font/woff2' : f.endsWith('.css') ? 'text/css; charset=utf-8' : f.endsWith('.txt') ? 'text/plain' : 'image/png', data: readFileSync(path.join(ROOT, 'assets', f)) });
 }
 
 type Scope = Record<string, unknown>;

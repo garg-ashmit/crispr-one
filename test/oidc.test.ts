@@ -219,6 +219,10 @@ describe('the portal, signed in through our own provider', () => {
     return { b, home: home.res };
   }
 
+  const APPS = { CONTENT_PORTAL_URL: 'https://course.example.org', RENTAL_URL: 'https://rent.example.org', CAMPUS_DROP_URL: 'https://drop.example.org', TECHPULSE_URL: 'https://tp.example.org', CAMPUS_GIT_URL: 'https://git.example.org', AUTHBAHN_WEB_URL: 'https://ab.example.org', MODERATOR_PORTAL_URL: 'https://mod.example.org' };
+  beforeAll(() => { Object.assign(process.env, APPS); });
+  afterAll(() => { for (const k of Object.keys(APPS)) delete process.env[k]; });
+
   const expected: Record<string, { balance: string | null; moderation: boolean }> = {
     student: { balance: '19', moderation: false },
     teacher: { balance: null, moderation: false }, // outside the token system
@@ -233,13 +237,9 @@ describe('the portal, signed in through our own provider', () => {
       const e = expected[role]!;
       if (e.balance !== null) expect(home.body).toContain(`>${e.balance}<`);
       else expect(home.body).toContain('You are never limited by tokens');
-      for (const t of ['Content portal', 'AuthBahn', 'Files', 'Git', 'Hosting']) expect(home.body).toContain(t);
-      expect(home.body.includes('Review uploads. Only shown to moderators.')).toBe(e.moderation);
-      expect(home.body).toContain(`>${role}</div>`);
-      expect(home.body).toContain('Montserrat');
-      // every app is "coming soon" until it is connected
-      expect((home.body.match(/>Coming soon</g) ?? []).length).toBe(e.moderation ? 6 : 5);
-      expect(home.body).not.toMatch(/<a href="https?:/);
+      for (const t of ['Course portal', 'AuthBahn', 'Git', 'Rentals', 'Campus Drop', 'TechPulse']) expect(home.body).toContain(`<b>${t}</b>`);
+      expect(home.body.includes('<b>Moderator portal</b>')).toBe(e.moderation); // staff only
+      for (const t of ['Files', 'Game Lobbies', 'Vanika', 'Coming soon']) expect(home.body).not.toContain(t); // no tile without a link
     });
   }
 
@@ -248,34 +248,35 @@ describe('the portal, signed in through our own provider', () => {
     expect(home.body).not.toContain('href="/tokens"');
     expect((await b.req('GET', '/tokens')).headers.location).toBe('/');
     expect((await b.req('GET', '/account')).body).toContain('Not used for teachers');
-    expect((await b.req('GET', '/about')).body).not.toContain('href="/tokens"');
+    expect((await b.req('GET', '/docs')).body).not.toContain('href="/tokens"');
     const student = (await portalLogin(app, DEV_USERS[0].id)).home.body;
     expect(student).toContain('href="/tokens"');
   });
 
   it('shows identical top bar and footer on every signed-in page', async () => {
     const { b, home } = await portalLogin(app, DEV_USERS[0].id);
-    const pages = [home.body, (await b.req('GET', '/tokens')).body, (await b.req('GET', '/account')).body, (await b.req('GET', '/about')).body, (await b.req('GET', '/account/edit')).body];
-    const bar = (h: string) => h.slice(h.indexOf('<body>'), h.indexOf('class="pg"')).replace(/#1FAE98|transparent/g, 'X').replace(/value="[^"]*"/g, '').replace(/\s+/g, ' ');
+    const pages = [home.body, (await b.req('GET', '/tokens')).body, (await b.req('GET', '/account')).body, (await b.req('GET', '/docs')).body, (await b.req('GET', '/help')).body, (await b.req('GET', '/account/edit')).body];
+    const bar = (h: string) => h.slice(h.indexOf('<body'), h.indexOf('<main')).replace(/ class="on" aria-current="page"/g, '').replace(/class="me on"/g, 'class="me"').replace(/value="[^"]*"/g, '').replace(/\s+/g, ' ');
     for (const p of pages) {
       expect(bar(p)).toBe(bar(pages[0]!));
-      expect(p).toContain('Sign out');
+      expect(p).toContain('href="/docs"');
+      if (p !== pages[2]) expect(p).not.toContain('Sign out'); // signing out lives on the account page
       expect(p).toContain('Central Research Initiative and Student Public Relations');
       expect(p.match(/<footer/g)).toHaveLength(1);
     }
-    expect(pages[0]).toMatch(/border-bottom: 3px solid #1FAE98[^>]*>Home</); // the current page is marked
-    expect(pages[1]).toMatch(/border-bottom: 3px solid #1FAE98[^>]*>Tokens</);
+    expect(pages[0]).toMatch(/<a href="\/" class="on" aria-current="page">Home</); // the current page is marked
+    expect(pages[1]).toMatch(/<a href="\/tokens" class="on" aria-current="page">Tokens</);
+    expect(pages[2]).toContain('action="/logout"');
   });
 
   it('builds the home tiles from the service_tiles table, so apps can be added later', async () => {
     await identity.query(`INSERT INTO service_tiles (slug, name, description, icon, url, status, sort_order) VALUES ('demo-app', 'Demo app', 'A connected app.', 'git', 'https://example.org/demo', 'live', 5)`);
     await identity.query(`INSERT INTO service_tiles (slug, name, description, status) VALUES ('secret-app', 'Secret app', 'Hidden.', 'hidden')`);
-    await identity.query(`INSERT INTO service_tiles (slug, name, description, required_roles) VALUES ('staff-app', 'Staff app', 'Staff only.', '{moderator}')`);
+    await identity.query(`INSERT INTO service_tiles (slug, name, description, required_roles, url, status) VALUES ('staff-app', 'Staff app', 'Staff only.', '{moderator}', 'https://example.org/staff', 'live')`);
     const student = (await portalLogin(app, DEV_USERS[0].id)).home.body;
     expect(student).toContain('href="https://example.org/demo"');
     expect(student).toContain('Demo app');
-    expect(student.indexOf('Demo app')).toBeLessThan(student.indexOf('Content portal')); // sort_order
-    expect(student).not.toContain('Secret app');
+        expect(student).not.toContain('Secret app');
     expect(student).not.toContain('Staff app');
     expect((await portalLogin(app, DEV_USERS[2].id)).home.body).toContain('Staff app'); // moderators see moderator-only tiles
     await expect(identity.query(`INSERT INTO service_tiles (slug, name, description, status) VALUES ('bad', 'x', 'y', 'live')`)).rejects.toThrow(); // live needs a url
@@ -283,22 +284,17 @@ describe('the portal, signed in through our own provider', () => {
     await identity.query(`DELETE FROM service_tiles WHERE slug IN ('demo-app', 'secret-app', 'staff-app')`);
   });
 
-  it('adds an AuthBahn link to the top bar and a data download row once the tile is live', async () => {
+  it('shows an app tile only when its address is set, with its own accent colour', async () => {
     const { b, home } = await portalLogin(app, DEV_USERS[0].id);
-    const acc0 = (await b.req('GET', '/account')).body;
-    expect(acc0).toContain('Your data');
-    expect(acc0).toContain('My AuthBahn data');
-    expect(acc0).not.toMatch(/<a href="http:\/\/192\.0\.2\.84/);
-    expect(home.body).not.toContain('>AuthBahn</a>'); // coming soon: no top bar link
-    await identity.query(`UPDATE service_tiles SET status = 'live', url = 'http://192.0.2.84:8090/portal', data_url = 'http://192.0.2.84:8090/portal/traffic' WHERE slug = 'authbahn'`);
-    const live = (await b.req('GET', '/')).body;
-    expect(live).toMatch(/<a href="http:\/\/192\.0\.2\.84:8090\/portal"[^>]*>AuthBahn<\/a><a href="\/about"/); // before "About & Docs"
-    for (const page of ['/tokens', '/account', '/about']) expect((await b.req('GET', page)).body).toContain('>AuthBahn</a><a href="/about"');
-    const acc1 = (await b.req('GET', '/account')).body;
-    expect(acc1).toContain('href="http://192.0.2.84:8090/portal/traffic"');
-    expect(acc1).not.toContain('My AuthBahn data</div><div style="font-size: 12px; line-height: 1.55; color: #5B6363">Download what AuthBahn recorded about you.</div></div><span');
-    await expect(identity.query(`UPDATE service_tiles SET data_url = 'javascript:alert(1)' WHERE slug = 'authbahn'`)).rejects.toThrow();
-    await identity.query(`UPDATE service_tiles SET status = 'coming_soon', url = NULL, data_url = NULL WHERE slug = 'authbahn'`);
+    expect(home.body).toContain('href="https://ab.example.org"');
+    delete process.env.AUTHBAHN_WEB_URL;
+    const without = (await b.req('GET', '/')).body;
+    expect(without).not.toContain('<b>AuthBahn</b>');
+    process.env.AUTHBAHN_WEB_URL = 'http://ab.example.org'; // http is refused outside localhost
+    expect((await b.req('GET', '/')).body).not.toContain('<b>AuthBahn</b>');
+    process.env.AUTHBAHN_WEB_URL = 'https://ab.example.org';
+    expect(home.body).toMatch(/--ac:#1FAE98[^>]*><div class="ic">/);
+    expect(home.body).toMatch(/--ac:#C77D1A/); // Rentals has its own colour
   });
 
   it('edit profile works: saves, shows everywhere, is audited and is CSRF-protected', async () => {

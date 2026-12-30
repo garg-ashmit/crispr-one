@@ -47,7 +47,7 @@ const email = (domain = 'example.edu') => `u${randomUUID().slice(0, 8)}@${domain
 const users = async (e: string) => (await identity.query('SELECT id, roles, status, display_name FROM users WHERE email = $1', [e])).rows;
 const audit = async (action: string) => (await identity.query('SELECT target, detail FROM audit_log WHERE action = $1 ORDER BY id DESC LIMIT 1', [action])).rows[0];
 
-/** Browser clicks "Continue with your college account" on the sign-in page and lands at Google. */
+/** Browser clicks "Continue with college account" on the sign-in page and lands at Google. */
 async function atGoogle(b: Browser, a: FastifyInstance = app) {
   const page = await b.follow(await b.req('GET', '/auth/start'));
   const uid = /\/interaction\/([^/"?]+)\/google"/.exec(page.res.body)![1]!;
@@ -98,7 +98,7 @@ describe('Google sign-in: the happy path', () => {
     expect(first.first.statusCode).toBe(302);
     expect(first.final.res.statusCode).toBe(200);
     expect(first.final.res.body).toContain('Welcome back, New Student');
-    expect(first.final.res.body).toContain('>student</div>');
+    expect(first.final.res.body).toContain('Welcome back');
     const [u] = await users(e);
     expect(u).toMatchObject({ roles: ['student'], status: 'active', display_name: 'New Student' });
     expect((await identity.query(`SELECT count(*)::int AS n FROM identities WHERE provider = 'google' AND subject = $1`, [sub])).rows[0].n).toBe(1);
@@ -128,7 +128,7 @@ describe('Google sign-in: the happy path', () => {
     const id = (await identity.query(`INSERT INTO users (display_name, email, roles) VALUES ('Tess Teacher', $1, '{teacher}') RETURNING id`, [e])).rows[0].id;
     const r = await signIn({ sub: 'g-' + randomUUID(), email: e.toUpperCase() });
     expect(r.final.res.body).toContain('Welcome back, Tess Teacher');
-    expect(r.final.res.body).toContain('>teacher</div>');
+    expect(r.final.res.body).toContain('Welcome back');
     expect((await identity.query('SELECT roles FROM users WHERE id = $1', [id])).rows[0].roles).toEqual(['teacher']);
     expect((await audit('identity.linked')).target).toBe(id);
     expect((await audit('signin.google')).detail).toMatchObject({ how: 'linked' });
@@ -310,7 +310,7 @@ describe('Google sign-in switched off', () => {
   it('shows the button, and the button explains that Google sign-in is not configured yet', async () => {
     const b = new Browser(off);
     const page = await b.follow(await b.req('GET', '/auth/start'));
-    expect(page.res.body).toContain('Continue with your college account');
+    expect(page.res.body).toContain('Continue with college account');
     const uid = /\/interaction\/([^/"?]+)\/google"/.exec(page.res.body)![1]!;
     const r = await b.req('GET', `/interaction/${uid}/google`);
     expect(r.statusCode).toBe(503);

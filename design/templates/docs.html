@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Documentation · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}
+<main class="main"><div class="page pg">
+  <div><h1 class="t">Documentation</h1><p class="lead">What Crispr One is and how to use it.<sc-if value="{{repoUrl}}"> The code is open: <a class="link" href="{{repoUrl}}" rel="noopener">{{repoUrl}}</a></sc-if></p></div>
+  <div class="doc">
+    <nav aria-label="On this page"><a href="#what">What it is</a><a href="#start">First steps</a><a href="#tokens">Tokens</a><a href="#send">Sending tokens</a><a href="#account">Account and security</a><a href="#help">Help</a><a href="#server">The server</a><a href="#live">How an app goes live</a><a href="#apps">Connected apps</a><a href="#who">Who made it</a></nav>
+    <div>
+      <section id="what"><h2>What it is</h2><p>Crispr One is the front door of the CRISPR club's apps. You sign in once with your college account and every app knows who you are. It also keeps your tokens, the club's small currency for things like renting hosting or uploading study material, and a small inbox of notices.</p></section>
+      <section id="start"><h2>First steps</h2><ol><li>Choose <b>Continue with college account</b> on the sign-in page.</li><li>On the home page, open an app. You stay signed in.</li><li>Open your account (your photo, top right) to set a photo, a short bio and a password.</li></ol></section>
+      <section id="tokens"><h2>Tokens</h2><p>You earn tokens in the apps (for example when an upload is approved) and spend them there (for example to rent hosting). The Tokens page in the top bar lists every change with the reason. Tokens have no cash value. The balance can never go below zero.</p></section>
+      <section id="send"><h2>Sending tokens to a friend</h2><p>On the Tokens page, choose a person by roll number, check their photo and name, type an amount and confirm. A send cannot be undone. Both of you see it in your history and your inbox.</p></section>
+      <section id="account"><h2>Account and security</h2><ul><li>Your name comes from your college account. The name shown to others you can change.</li><li>A password is optional. An authenticator app adds a second step and is required for moderators and admins.</li><li>You can be signed in on 4 browsers at a time. At the limit you choose which one to sign out.</li></ul></section>
+      <section id="help"><h2>Help</h2><p>Something broken, or an idea? Use the <a class="link" href="/help">Help</a> page: it goes to the team and you see the answer there and in your inbox.<sc-if value="{{contact}}"> E-mail: <a class="link" href="mailto:{{contact}}">{{contact}}</a>.</sc-if></p></section>
+      <section id="server"><h2>The server</h2><div class="facts"><div><b>Running for</b>{{uptime}}</div><sc-if value="{{system}}"><div><b>System</b>{{system}}</div></sc-if><div><b>Apps running</b>{{appNames}}</div></div></section>
+      <section id="live"><h2>How an app goes live</h2><p>Nothing reaches the server by hand. Every change takes the same road:</p><div class="fig">{{{flowSvg}}}</div></section>
+      <section id="apps"><h2>Connected apps</h2><p>Crispr One sits in the middle. Each app signs people in through it and changes tokens only through it.</p><div class="fig">{{{hubSvg}}}</div><p><a class="link" href="{{integrationHref}}">Add Crispr login to your app</a></p></section>
+      <section id="who"><h2>Who made it</h2><p><sc-if value="{{createdBy}}">Created by {{createdBy}} </sc-if>for the student club CRISPR.</p><sc-if value="{{repoUrl}}"><p><a class="link" href="{{repoUrl}}" rel="noopener">★ Star the repo</a></p></sc-if></section>
+    </div>
+  </div>
+</div></main>
+{{{footer}}}</body></html>
