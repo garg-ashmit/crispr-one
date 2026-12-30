@@ -283,6 +283,16 @@ describe('the portal, signed in through our own provider', () => {
     expect(acc.slice(acc.lastIndexOf('</section>'), acc.indexOf('</main>'))).not.toContain('Sign out');
   });
 
+  it('style sheets and scripts are revalidated (ETag, 304) so a phone never keeps an old one; the hidden file box cannot widen the page', async () => {
+    const css = await app.inject({ method: 'GET', url: '/assets/app.css' });
+    expect(css.headers['cache-control']).toBe('no-cache');
+    const tag = String(css.headers.etag);
+    expect(tag).toMatch(/^"[\w-]{22}"$/);
+    expect((await app.inject({ method: 'GET', url: '/assets/app.css', headers: { 'if-none-match': tag } })).statusCode).toBe(304);
+    expect(css.body).toMatch(/\.field input\.hide\{width:1px;/);
+    expect((await app.inject({ method: 'GET', url: '/assets/logo-on-light.png' })).headers['cache-control']).toContain('max-age');
+  });
+
   it('the Documentation page has the three finished pictures inline, the contents list names them, and nothing private', async () => {
     const { b } = await portalLogin(app, DEV_USERS[0].id);
     const d = (await b.req('GET', '/docs')).body;

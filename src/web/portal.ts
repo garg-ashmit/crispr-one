@@ -206,6 +206,14 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   app.get('/assets/:file', async (req, reply) => {
     const a = assets.get((req.params as { file: string }).file);
     if (!a) return reply.code(404).type('text/plain').send('not found');
+    // Style sheets and scripts change with every release: the browser may keep them but must ask first (a 304 costs nothing). A phone that kept an
+    // old style sheet for a day showed a page that was wider than the screen. Fonts and pictures never change under the same name.
+    if (/^text\/(css|javascript)/.test(a.type)) {
+      const tag = `"${createHash('sha256').update(a.data).digest('base64url').slice(0, 22)}"`;
+      reply.header('Cache-Control', 'no-cache').header('ETag', tag);
+      if (req.headers['if-none-match'] === tag) return reply.code(304).send();
+      return reply.type(a.type).send(a.data);
+    }
     return reply.header('Cache-Control', 'public, max-age=86400').type(a.type).send(a.data);
   });
 
