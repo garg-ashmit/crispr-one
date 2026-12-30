@@ -114,7 +114,9 @@ export async function createHold(pool: Pool, r: HoldRequest, opts: HoldOptions =
     }
     await c.query(`INSERT INTO accounts (kind, user_id, balance) VALUES ('user', $1, 0) ON CONFLICT (user_id) DO NOTHING`, [r.userId]);
     try {
-      await c.query('UPDATE accounts SET held = held + $2 WHERE user_id = $1', [r.userId, amount]); // takes the row lock; the CHECK refuses more than the available tokens
+      // takes the row lock; the CHECK refuses more than the available tokens; a frozen balance cannot be reserved (the normal "not enough tokens" way)
+      const held = await c.query('UPDATE accounts SET held = held + $2 WHERE user_id = $1 AND NOT frozen', [r.userId, amount]);
+      if (!held.rowCount) throw new InsufficientFundsError();
     } catch (e) {
       if ((e as { code?: string }).code === PG_CHECK_VIOLATION) throw new InsufficientFundsError();
       throw e;

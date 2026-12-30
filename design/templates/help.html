@@ -1,6 +1,38 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Help · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}
-<main class="main"><div class="page pg">
-  <div><h1 class="t">Help</h1><p class="lead">Report a problem, ask for a feature or tell us what you think.</p></div>
-  <div class="card"><p class="lead">{{{body}}}</p></div>
-</div></main>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Help · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}<main class="main"><div class="page pg">
+  <div><h1 class="t">Help</h1><p class="lead">Report a problem, ask for a feature or tell us what you think.<sc-if value="{{contact}}"> Or write to <a class="link" href="mailto:{{contact}}">{{contact}}</a>.</sc-if></p></div>
+  <sc-if value="{{message}}"><div role="status" class="note" style="border-color:{{messageColor}}">{{message}}</div></sc-if>
+  <div class="cols">
+    <form class="card sec" method="post" action="/help" enctype="multipart/form-data"><h2>Write to the team</h2>
+      <input type="hidden" name="csrf" value="{{csrf}}">
+      <label class="field">What is it about?<select name="type" required>{{{typeOptions}}}</select></label>
+      <label class="field">Which app?<select name="app" required>{{{appOptions}}}</select></label>
+      <label class="field">Your text<textarea name="text" rows="6" maxlength="4000" required>{{text}}</textarea></label>
+      <label class="field">Attachments (optional)<input type="file" name="files" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.mp4,.webm,.mov,.pdf,.txt,.log,.md,.csv,.zip"><span class="fine" style="font-weight:400">Pictures, video, PDF, text or zip. At most 5 files, 25 MB each (video 100 MB). Files are checked for viruses before the team can open them.</span></label>
+      <label style="display:flex;gap:10px;align-items:flex-start;font-size:14px;min-height:44px"><input type="checkbox" name="admins_only" value="1" {{{adminsOnlyChecked}}} style="width:20px;height:20px;margin-top:2px"><span><b>Only for admins</b><br><span class="fine">Moderators will not see this request.</span></span></label>
+      <button class="btn pri" type="submit">Send</button>
+      <p class="fine">You can send {{limit}} requests a day. {{sentToday}} sent today.</p>
+    </form>
+    <section class="card sec"><h2>Your requests</h2>
+      <sc-if value="{{noOwn}}"><p class="fine">Nothing yet. What you send appears here with its status, and the answer comes to your inbox.</p></sc-if>
+      <sc-for list="{{own}}" as="r"><div class="card" style="background:#F6F8F8"><div class="line"><div><b>{{r.typeLabel}} · {{r.app}}</b><span class="fine">{{r.when}}<sc-if value="{{r.adminsOnly}}"> · only for admins</sc-if></span></div><span class="pill">{{r.statusLabel}}</span></div>
+        <p style="margin:8px 0 0;font-size:14px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere">{{r.text}}</p>
+        <sc-for list="{{r.files}}" as="f"><span class="fine">📎 {{f.name}} · {{f.stateLabel}}</span></sc-for>
+        <sc-for list="{{r.replies}}" as="x"><div style="margin-top:8px;padding:10px 12px;border-radius:8px;background:#fff;border:1px solid #E3E6E6;font-size:14px;line-height:22px"><b>{{x.by}}</b> <span class="fine">{{x.when}}</span><br><span style="white-space:pre-wrap;overflow-wrap:anywhere">{{x.text}}</span></div></sc-for></div></sc-for>
+    </section>
+  </div>
+  <sc-if value="{{isClub}}"><div class="cols">
+    <form class="card sec" method="post" action="/help/club"><h2>Club request</h2>
+      <p class="fine">For club accounts: ask for tokens, a permanent Linux machine or hosting. An admin decides and you get the answer in your inbox.</p>
+      <input type="hidden" name="csrf" value="{{csrf}}">
+      <label class="field">What do you need?<select name="kind"><option value="tokens">Tokens</option><option value="machine">A permanent Linux machine</option><option value="hosting">Hosting</option></select></label>
+      <label class="field">How many tokens (for tokens)<input type="number" name="amount" min="1" max="100000" inputmode="numeric"></label>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px"><label class="field">CPUs<input type="number" name="cpu" min="1" max="256" inputmode="numeric"></label><label class="field">Memory (GB)<input type="number" name="memory_gb" min="1" max="4096" inputmode="numeric"></label><label class="field">Disk (GB)<input type="number" name="disk_gb" min="1" max="100000" inputmode="numeric"></label></div>
+      <label class="field">Why do you need it?<textarea name="why" rows="4" maxlength="2000" required></textarea></label>
+      <button class="btn pri" type="submit">Send request</button>
+    </form>
+    <section class="card sec"><h2>Your club requests</h2>
+      <sc-if value="{{noClub}}"><p class="fine">None yet.</p></sc-if>
+      <sc-for list="{{clubOwn}}" as="c"><div class="line"><div><b>{{c.what}}</b><span class="fine">{{c.when}}<sc-if value="{{c.text}}"> · {{c.text}}</sc-if></span></div><span class="pill">{{c.statusLabel}}</span></div></sc-for>
+    </section>
+  </div></sc-if></div></main>
 {{{footer}}}</body></html>

@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Home · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}
 <main class="main"><div class="page pg">
   <div><h1 class="t">Welcome back, {{name}}</h1><p class="lead">Pick an app, or check your tokens.</p></div>
+  <sc-if value="{{waiting}}"><div class="note" role="status"><b>Your account is waiting for approval.</b> It works as a student account for now. The team will decide soon.</div></sc-if>
   <sc-if value="{{showTokens}}"><div class="card tokcard">
     <div class="bal"><b>{{balanceText}}</b><span>tokens</span></div>
     <div class="rec"><sc-if value="{{noRecent}}"><div>No activity yet.</div></sc-if><sc-for list="{{recent}}" as="r"><div><b>{{r.reason}}</b><span>{{r.amount}} · {{r.when}}</span></div></sc-for></div>

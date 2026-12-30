@@ -1,5 +1,6 @@
 import { uptime } from 'node:os';
 import { studyYear } from '../people.js';
+import { APPS_FOR_HELP, DAILY_HELP_LIMIT, HELP_TYPES } from '../help/files.js';
 import { usedPlaces, type Place } from './places.js';
 import { esc, icon, render } from './render.js';
 import type { Tile } from './apps.js';
@@ -34,7 +35,7 @@ const BAD = '#D9604C';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 const initials = (name: string): string => name.split(/\s+/).map((p) => p[0] ?? '').join('').slice(0, 2).toUpperCase() || '?';
-const topRole = (roles: readonly string[]): string => ['admin', 'moderator', 'teacher', 'student'].find((r) => roles.includes(r)) ?? 'student';
+const topRole = (roles: readonly string[]): string => ['admin', 'moderator', 'teacher', 'club', 'student'].find((r) => roles.includes(r)) ?? 'student';
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const label = (s: string): string => cap(s.replace(/_/g, ' '));
 const signed = (n: number): string => (n > 0 ? `+${n}` : String(n));
@@ -129,10 +130,11 @@ export const appLabel = (id: string): string => APP_LABELS[id] ?? cap(id.replace
 
 const NO_TOKENS = 'Teacher accounts are not part of the token system. You are never limited by tokens.';
 
-export function homePage(v: Viewer, balance: number, recent: ActivityRow[], tiles: Tile[]): string {
+export function homePage(v: Viewer, balance: number, recent: ActivityRow[], tiles: Tile[], waiting = false): string {
   return render('home', {
     ...chrome(v, 'home'),
     tiles: tileData(tiles, 24),
+    waiting,
     noTiles: tiles.length === 0,
     noTokens: !v.showTokens,
     tokensTitle: v.showTokens ? 'Your tokens' : 'Tokens',
@@ -215,9 +217,38 @@ export function docsPage(v: Viewer): string {
   });
 }
 
-export function helpPage(v: Viewer): string {
-  const c = site().contact;
-  return render('help', { ...chrome(v, 'help'), body: c ? `Write to <a class="link" href="mailto:${esc(c)}">${esc(c)}</a>.` : 'Ask the club\'s administrators.' });
+const STATUS_LABEL: Record<string, string> = { open: 'Open', working: 'Working on it', done: 'Done' };
+const FILE_LABEL: Record<string, string> = { waiting: 'being checked', ok: 'checked', refused: 'not accepted' };
+const dayOf = (d: Date): string => new Date(d).toISOString().slice(0, 10);
+
+export function helpPage(
+  v: Viewer,
+  o: {
+    message?: string; ok?: boolean; sentToday: number; isClub: boolean;
+    form?: { type?: string; app?: string; text?: string; adminsOnly?: boolean };
+    own: Record<string, unknown>[]; files: Record<string, unknown>[]; replies: Record<string, unknown>[]; club: Record<string, unknown>[];
+  },
+): string {
+  const opt = (value: string, label: string, sel: string | undefined): string => `<option value="${esc(value)}"${sel === value ? ' selected' : ''}>${esc(label)}</option>`;
+  const own = o.own.map((r) => ({
+    typeLabel: HELP_TYPES[r.type as keyof typeof HELP_TYPES] ?? String(r.type), app: String(r.app), when: dayOf(r.created_at as Date), adminsOnly: !!r.admins_only,
+    statusLabel: STATUS_LABEL[String(r.status)] ?? String(r.status), text: String(r.body),
+    files: o.files.filter((f) => f.request_id === r.id).map((f) => ({ name: String(f.name), stateLabel: FILE_LABEL[String(f.state)] ?? '' })),
+    replies: o.replies.filter((x) => x.request_id === r.id).map((x) => ({ by: String(x.by), when: dayOf(x.at as Date), text: String(x.body) })),
+  }));
+  const clubOwn = o.club.map((c) => ({
+    what: c.kind === 'tokens' ? `${c.amount} tokens` : c.kind === 'machine' ? 'A permanent Linux machine' : 'Hosting',
+    when: dayOf(c.created_at as Date), text: c.decision_text ? String(c.decision_text) : '', statusLabel: c.status === 'open' ? 'Waiting' : c.status === 'yes' ? 'Approved' : 'Not approved',
+  }));
+  return render('help', {
+    ...chrome(v, 'help'),
+    message: o.message ?? '', messageColor: o.ok ? GOOD : BAD,
+    typeOptions: Object.entries(HELP_TYPES).map(([k, l]) => opt(k, l, o.form?.type)).join(''),
+    appOptions: APPS_FOR_HELP.map((a) => opt(a, a, o.form?.app)).join(''),
+    text: o.form?.text ?? '', adminsOnlyChecked: o.form?.adminsOnly ? 'checked' : '',
+    limit: DAILY_HELP_LIMIT, sentToday: o.sentToday, noOwn: own.length === 0, own,
+    isClub: o.isClub, noClub: clubOwn.length === 0, clubOwn,
+  });
 }
 
 export interface Profile { displayName: string; realName: string; rollNo: string | null; year: number | null; branch: string | null; bio: string | null; github: string | null }

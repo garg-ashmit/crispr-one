@@ -166,3 +166,7 @@ details.pw form{display:flex;flex-direction:column;gap:14px}
 .crop{display:flex;flex-direction:column;gap:8px;align-items:center}.crop canvas{width:220px;height:220px;border-radius:50%;border:1px solid #E3E6E6;touch-action:none;cursor:grab}
 textarea{font-family:inherit;font-size:16px;font-weight:400;width:100%;padding:12px 16px;border:1px solid #C9CFCF;border-radius:8px;color:#2B2B2B;background:#fff;resize:vertical}
 [hidden]{display:none!important}
+
+select{font-family:inherit;font-size:16px;height:44px;width:100%;padding:0 12px;border:1px solid #C9CFCF;border-radius:8px;background:#fff;color:#2B2B2B}
+input[type=file]{font-family:inherit;font-size:14px;max-width:100%}
+.pill{flex:none;font-size:12px;font-weight:600;padding:4px 12px;border-radius:999px;background:#C8EDE6;color:#0A4339}

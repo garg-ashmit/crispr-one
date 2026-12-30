@@ -1,0 +1,331 @@
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance } from 'fastify';
+import { hit } from '../auth/limits.js';
+import { hasSecondFactor } from '../auth/mfa.js';
+import { serveHeaders } from '../help/files.js';
+import type { ObjectStore } from '../storage/store.js';
+import { adminBook } from '../ledger/transfer.js';
+import { checkCode, decodeCursor, encodeCursor, person, problem, makeAuth, topRole, withIdempotency, UUID, type StaffDeps } from './common.js';
+import { audit, notify } from './notify.js';
+import { createJob, parseTarget, resolveTarget, runJob, tokensAffected } from './tokens.js';
+
+// THE STAFF API (infra/contracts/STAFF_API.txt v1.1). Server to server only: the moderator portal calls it with the token of the person who clicked.
+// Every call: token, then role (read again from the database), then the rest. POSTs carry an Idempotency-Key. Answers are never cached.
+
+export interface StaffApiDeps extends StaffDeps {
+  store?: ObjectStore;
+}
+
+const PAGE = 20;
+const refuse = (_sent: unknown): { refused: true } => ({ refused: true });
+const CATEGORIES = ['student', 'teacher', 'club'] as const;
+const PERSON_COLS = `u.id, u.roll_no, u.real_name, u.display_name, u.email`;
+
+export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): Promise<void> {
+  const auth = makeAuth(d);
+  const body = (req: { body?: unknown }): Record<string, unknown> => (req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {});
+  const limit = (v: unknown): number => Math.min(Math.max(Math.trunc(Number(v) || PAGE), 1), 50);
+
+  // ---- the usual numbers for the staff portal (MODERATION_API.txt): only numbers, never anything about one person ----
+  app.get('/v1/moderation/summary', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    if (!(await hit(d.valkey, `rl:staffsummary:${s.id}`, 60, 60))) return problem(reply, req, 429, 'rate_limited', 'Too many requests. Try again in a minute.');
+    const acc = (await d.identity.query<{ n: string; oldest: Date | null }>(`SELECT count(*) AS n, min(created_at) AS oldest FROM users WHERE approval = 'waiting' AND status = 'active'`)).rows[0]!;
+    const help = (await d.identity.query<{ n: string; oldest: Date | null }>(`SELECT count(*) AS n, min(created_at) AS oldest FROM help_requests WHERE status <> 'done' AND ($1 OR NOT admins_only)`, [s.admin])).rows[0]!;
+    const items = [
+      { kind: 'accounts', label: 'Accounts waiting', waiting: Number(acc.n), oldest_at: acc.oldest?.toISOString() ?? null, path: '/' },
+      { kind: 'help', label: 'Help requests', waiting: Number(help.n), oldest_at: help.oldest?.toISOString() ?? null, path: '/' },
+    ];
+    if (s.admin) {
+      const clubs = (await d.identity.query<{ n: string; oldest: Date | null }>(`SELECT count(*) AS n, min(created_at) AS oldest FROM club_requests WHERE status = 'open'`)).rows[0]!;
+      items.push({ kind: 'clubs', label: 'Club requests', waiting: Number(clubs.n), oldest_at: clubs.oldest?.toISOString() ?? null, path: '/' });
+    }
+    return reply.send({ app: 'crispr-one', items });
+  });
+
+  // ---- accounts that wait for a decision (name-style e-mail) ----
+  const accountsList = async (req: import('fastify').FastifyRequest<{ Querystring: Record<string, string> }>, reply: import('fastify').FastifyReply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    const state = req.query.state === 'decided' ? 'decided' : req.query.state === undefined || req.query.state === 'waiting' ? 'waiting' : null;
+    const cur = decodeCursor(req.query.cursor);
+    if (!state || cur === 'bad') return problem(reply, req, 400, 'invalid_request', 'The request is not valid.');
+    const n = limit(req.query.limit);
+    const sql =
+      state === 'waiting'
+        ? `SELECT ${PERSON_COLS}, u.created_at, u.created_at AS sort FROM users u WHERE u.approval = 'waiting' AND u.status = 'active' AND ($1::timestamptz IS NULL OR (u.created_at, u.id) > ($1, $2::uuid)) ORDER BY u.created_at, u.id LIMIT $3`
+        : `SELECT ${PERSON_COLS}, u.created_at, u.roles, u.decided_at, u.decided_at AS sort, b.display_name AS decided_by FROM users u LEFT JOIN users b ON b.id = u.decided_by
+            WHERE u.roll_no IS NULL AND u.decided_at > now() - interval '30 days' AND ($1::timestamptz IS NULL OR (u.decided_at, u.id) < ($1, $2::uuid)) ORDER BY u.decided_at DESC, u.id DESC LIMIT $3`;
+    const { rows } = await d.identity.query(sql, [cur?.t ?? null, cur?.id ?? randomUUID(), n + 1]);
+    const page = rows.slice(0, n);
+    const items = page.map((r) => ({
+      ...person(r), created_at: (r.created_at as Date).toISOString(),
+      ...(state === 'decided' ? { category: topRole(r.roles), decided_at: (r.decided_at as Date).toISOString(), decided_by: r.decided_by ?? null } : {}),
+    }));
+    const last = page[page.length - 1];
+    return reply.send({ items, next_cursor: rows.length > n && last ? encodeCursor({ t: (last.sort as Date).toISOString(), id: last.id }) : null });
+  };
+  app.get<{ Querystring: Record<string, string> }>('/v1/staff/accounts/waiting', accountsList);
+  app.get<{ Querystring: Record<string, string> }>('/v1/staff/accounts', accountsList);
+
+  app.post<{ Params: { id: string }; Body: { category?: string } }>('/v1/staff/accounts/:id/category', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const category = body(req).category;
+      if (!UUID.test(req.params.id) || !(CATEGORIES as readonly unknown[]).includes(category)) return refuse(problem(reply, req, 400, 'invalid_request', 'Choose student, teacher or club.'));
+      const u = (await d.identity.query<{ id: string; roles: string[]; roll_no: string | null; approval: string; status: string; real_name: string | null; display_name: string; email: string }>(
+        `SELECT u.id, u.roles, u.roll_no, u.approval, u.status, u.real_name, u.display_name, u.email FROM users u WHERE u.id = $1`, [req.params.id])).rows[0];
+      if (!u || u.status !== 'active') return refuse(problem(reply, req, 404, 'not_found_person', 'There is no such person.'));
+      if (u.roles.includes('moderator') || u.roles.includes('admin')) return refuse(problem(reply, req, 409, 'staff_account', 'The role of a moderator or an admin cannot be set here.'));
+      if (u.roll_no) return refuse(problem(reply, req, 409, 'already_decided', 'This account has a roll number, so its category is already clear.'));
+      const same = u.approval === 'approved' && topRole(u.roles) === category;
+      if (!same) {
+        await d.identity.query(`UPDATE users SET roles = ARRAY[$2]::text[], approval = 'approved', decided_at = now(), decided_by = $3, updated_at = now() WHERE id = $1`, [u.id, category, s.id]);
+        await audit(d.identity, s.id, 'account.categorised', u.id, { category });
+        await notify(d.identity, u.id, 'account_decided', 'Your account was approved', `The team set your account up as: ${category}. Sign in again to see the change everywhere.`);
+      }
+      return { status: 200, body: { ...person(u), category } };
+    });
+  });
+
+  // ---- help requests ----
+  const helpCols = `r.id AS rid, r.type, r.app, r.status, r.admins_only, r.created_at, r.body, u.id AS uid, u.roll_no, u.real_name, u.display_name, u.email, (SELECT count(*) FROM help_files f WHERE f.request_id = r.id) AS files`;
+  const helpItem = (r: Record<string, unknown>) => ({
+    id: r.rid, type: r.type, app: r.app, status: r.status, admins_only: r.admins_only, created_at: (r.created_at as Date).toISOString(),
+    from: person({ ...(r as Parameters<typeof person>[0]), id: String(r.uid) }), excerpt: String(r.body).slice(0, 200), files: Number(r.files),
+  });
+  app.get<{ Querystring: Record<string, string> }>('/v1/staff/help', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    const cur = decodeCursor(req.query.cursor);
+    const st = req.query.status;
+    const ty = req.query.type;
+    if (cur === 'bad' || (st && !['open', 'working', 'done'].includes(st)) || (ty && !['bug', 'feature', 'feedback'].includes(ty))) return problem(reply, req, 400, 'invalid_request', 'The request is not valid.');
+    const n = limit(req.query.limit);
+    const { rows } = await d.identity.query(
+      `SELECT ${helpCols} FROM help_requests r JOIN users u ON u.id = r.user_id
+        WHERE ($1 OR NOT r.admins_only) AND ($2::text IS NULL OR r.status = $2) AND ($3::text IS NULL OR r.type = $3)
+          AND ($4::timestamptz IS NULL OR (r.created_at, r.id) < ($4, $5::uuid)) ORDER BY r.created_at DESC, r.id DESC LIMIT $6`,
+      [s.admin, st ?? null, ty ?? null, cur?.t ?? null, cur?.id ?? randomUUID(), n + 1],
+    );
+    const page = rows.slice(0, n);
+    const last = page[page.length - 1];
+    return reply.send({ items: page.map(helpItem), next_cursor: rows.length > n && last ? encodeCursor({ t: (last.created_at as Date).toISOString(), id: last.rid }) : null });
+  });
+
+  /** One request, or undefined (and the 404 is sent). An "only for admins" one does not exist for a moderator. */
+  const oneHelp = async (req: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply, id: string, admin: boolean) => {
+    const r = UUID.test(id)
+      ? (await d.identity.query(`SELECT ${helpCols} FROM help_requests r JOIN users u ON u.id = r.user_id WHERE r.id = $1 AND ($2 OR NOT r.admins_only)`, [id, admin])).rows[0]
+      : undefined;
+    if (!r) void problem(reply, req, 404, 'not_found', 'There is no such request.');
+    return r;
+  };
+
+  app.get<{ Params: { id: string } }>('/v1/staff/help/:id', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    const r = await oneHelp(req, reply, req.params.id, s.admin);
+    if (!r) return reply;
+    const files = (await d.identity.query(`SELECT id, name, size, content_type, state FROM help_files WHERE request_id = $1 ORDER BY created_at, id`, [r.rid])).rows;
+    const replies = (await d.identity.query(`SELECT h.at, h.body, COALESCE(b.display_name, 'Team') AS by FROM help_replies h LEFT JOIN users b ON b.id = h.by_user WHERE h.request_id = $1 ORDER BY h.at, h.id`, [r.rid])).rows;
+    const { excerpt: _e, files: _f, ...item } = helpItem(r);
+    return reply.send({
+      ...item, text: r.body,
+      files: files.map((f) => ({ id: f.id, name: f.name, size: Number(f.size), content_type: f.content_type, state: f.state })),
+      replies: replies.map((x) => ({ at: (x.at as Date).toISOString(), by: x.by, text: x.body })),
+    });
+  });
+
+  app.get<{ Params: { id: string; fileId: string } }>('/v1/staff/help/:id/files/:fileId', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    const r = await oneHelp(req, reply, req.params.id, s.admin);
+    if (!r) return reply;
+    const f = UUID.test(req.params.fileId) ? (await d.identity.query<{ name: string; object_key: string; state: string }>(`SELECT name, object_key, state FROM help_files WHERE id = $1 AND request_id = $2`, [req.params.fileId, r.rid])).rows[0] : undefined;
+    if (!f || f.state === 'refused') return problem(reply, req, 404, 'not_found', 'There is no such file.');
+    if (f.state !== 'ok') return problem(reply, req, 409, 'file_not_ready', 'The file has not been checked for viruses yet. Try again in a few minutes.');
+    const obj = d.store ? await d.store.get(f.object_key) : undefined;
+    if (!obj) return problem(reply, req, 404, 'not_found', 'There is no such file.');
+    const h = serveHeaders(f.name);
+    return reply.header('Content-Disposition', h.disposition).header('X-Content-Type-Options', 'nosniff').header('Content-Security-Policy', "default-src 'none'; sandbox").type(h.type).send(obj.body);
+  });
+
+  app.post<{ Params: { id: string }; Body: { text?: string } }>('/v1/staff/help/:id/reply', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const r = await oneHelp(req, reply, req.params.id, s.admin);
+      if (!r) return { refused: true };
+      const text = String(body(req).text ?? '').replace(/\r\n/g, '\n').trim();
+      if (!text || text.length > 2000) return refuse(problem(reply, req, 422, 'invalid_request', 'Write a reply of 1 to 2000 characters.'));
+      await d.identity.query('INSERT INTO help_replies (request_id, by_user, body) VALUES ($1, $2, $3)', [r.rid, s.id, text]);
+      await d.identity.query(`UPDATE help_requests SET updated_at = now() WHERE id = $1`, [r.rid]);
+      await audit(d.identity, s.id, 'help.reply', String(r.rid));
+      await notify(d.identity, String(r.uid), 'help_reply', 'The team answered your request', text.slice(0, 900));
+      return { status: 201, body: { ok: true } };
+    });
+  });
+
+  app.post<{ Params: { id: string }; Body: { status?: string } }>('/v1/staff/help/:id/status', async (req, reply) => {
+    const s = await auth(req, reply, 'staff');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const r = await oneHelp(req, reply, req.params.id, s.admin);
+      if (!r) return { refused: true };
+      const status = body(req).status;
+      if (status !== 'open' && status !== 'working' && status !== 'done') return refuse(problem(reply, req, 422, 'invalid_request', 'The status is open, working or done.'));
+      await d.identity.query(`UPDATE help_requests SET status = $2, done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END, updated_at = now() WHERE id = $1`, [r.rid, status]);
+      await audit(d.identity, s.id, 'help.status', String(r.rid), { status });
+      return { status: 200, body: { id: r.rid, status } };
+    });
+  });
+
+  // ---- people and moderators (admins) ----
+  const withRole = (r: { roles: string[] } & Parameters<typeof person>[0], factor: boolean) => ({ ...person(r), role: topRole(r.roles), second_factor: factor });
+
+  app.get<{ Querystring: { q?: string } }>('/v1/staff/people', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    const q = String(req.query.q ?? '').trim().toLowerCase();
+    if (q.length < 2 || q.length > 100) return problem(reply, req, 400, 'invalid_request', 'Type at least 2 characters.');
+    const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+    const { rows } = await d.identity.query(
+      `SELECT ${PERSON_COLS}, u.roles, EXISTS (SELECT 1 FROM mfa_credentials m WHERE m.user_id = u.id AND m.confirmed_at IS NOT NULL) AS factor
+         FROM users u WHERE u.status = 'active' AND (u.roll_no LIKE $1 OR lower(u.real_name) LIKE $2 OR lower(u.display_name) LIKE $2 OR u.email::text LIKE $2) ORDER BY u.roll_no NULLS LAST, u.id LIMIT 20`,
+      [`${q.replace(/[\\%_]/g, '\\$&')}%`, like],
+    );
+    return reply.send({ items: rows.map((r) => withRole(r, r.factor)), next_cursor: null });
+  });
+
+  app.post<{ Params: { id: string }; Body: { on?: boolean; code?: string } }>('/v1/staff/people/:id/moderator', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const on = body(req).on;
+      if (!UUID.test(req.params.id) || typeof on !== 'boolean') return refuse(problem(reply, req, 400, 'invalid_request', 'Say whether the person should be a moderator (on: true or false).'));
+      if (!(await checkCode(d, req, reply, s, body(req).code))) return { refused: true };
+      if (req.params.id === s.id) return refuse(problem(reply, req, 409, 'own_account', 'You cannot change your own role.'));
+      const u = (await d.identity.query<{ id: string; roles: string[]; roll_no: string | null; real_name: string | null; display_name: string; email: string; status: string }>(`SELECT ${PERSON_COLS}, u.roles, u.status FROM users u WHERE u.id = $1`, [req.params.id])).rows[0];
+      if (!u || u.status !== 'active') return refuse(problem(reply, req, 404, 'not_found_person', 'There is no such person.'));
+      if (u.roles.includes('admin')) {
+        const admins = Number((await d.identity.query<{ n: string }>(`SELECT count(*) AS n FROM users WHERE 'admin' = ANY(roles) AND status = 'active'`)).rows[0]!.n);
+        return refuse(problem(reply, req, 409, 'last_admin', admins <= 1 ? 'This is the last admin and cannot be changed.' : 'Admins are only made and changed on the server.'));
+      }
+      const isMod = u.roles.includes('moderator');
+      if (on && !isMod) {
+        await d.identity.query(`UPDATE users SET roles = ARRAY['moderator']::text[], updated_at = now() WHERE id = $1`, [u.id]);
+        await audit(d.identity, s.id, 'role.moderator_on', u.id, { before: u.roles });
+      } else if (!on && isMod) {
+        // After a demotion the person is again what they were before (student, teacher or club).
+        const prev = (await d.identity.query<{ detail: { before?: string[] } }>(`SELECT detail FROM audit_log WHERE action = 'role.moderator_on' AND target = $1 ORDER BY id DESC LIMIT 1`, [u.id])).rows[0]?.detail.before;
+        const back = (prev ?? []).filter((r) => r === 'student' || r === 'teacher' || r === 'club');
+        await d.identity.query(`UPDATE users SET roles = $2::text[], updated_at = now() WHERE id = $1`, [u.id, back.length ? back : ['student']]);
+        await audit(d.identity, s.id, 'role.moderator_off', u.id, { restored: back.length ? back : ['student'] });
+        await d.endEverything(u.id); // every sign-in and refresh token ends at once
+      }
+      const now = (await d.identity.query<{ roles: string[] }>('SELECT roles FROM users WHERE id = $1', [u.id])).rows[0]!;
+      return { status: 200, body: withRole({ ...u, roles: now.roles }, await hasSecondFactor(d.identity, u.id)) };
+    });
+  });
+
+  // ---- tokens for many people (admins): a preview, then apply with a code ----
+  type Preview = { admin: string; action: 'give' | 'take' | 'freeze' | 'unfreeze'; amount?: number; ids: string[] };
+  app.post<{ Body: { target?: unknown; action?: string; amount?: number } }>('/v1/staff/tokens/preview', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const b = body(req);
+      const action = b.action;
+      const target = parseTarget(b.target);
+      const needsAmount = action === 'give' || action === 'take';
+      const amountOk = typeof b.amount === 'number' && Number.isInteger(b.amount) && b.amount >= 1 && b.amount <= 99;
+      if (!target || !(['give', 'take', 'freeze', 'unfreeze'] as unknown[]).includes(action) || (needsAmount && !amountOk) || (!needsAmount && b.amount !== undefined)) {
+        return refuse(problem(reply, req, 422, 'invalid_request', needsAmount && !amountOk ? 'The amount is a whole number from 1 to 99 per person.' : 'The target or the action is not valid.'));
+      }
+      const people = await resolveTarget(d.identity, target);
+      if (target.kind === 'person' && !people.length) return refuse(problem(reply, req, 404, 'not_found_person', 'There is no such person (teachers have no tokens).'));
+      const ids = people.map((p) => p.id);
+      const total = await tokensAffected(d.ledger, action as Preview['action'], needsAmount ? (b.amount as number) : undefined, ids);
+      const id = randomUUID();
+      const stored: Preview = { admin: s.id, action: action as Preview['action'], ...(needsAmount ? { amount: b.amount as number } : {}), ids };
+      await d.valkey.set(`staff:preview:${id}`, JSON.stringify(stored), 'EX', 600);
+      return { status: 200, body: { preview_id: id, people: ids.length, total, sample: people.slice(0, 5).map((p) => ({ real_name: p.real_name, roll_no: p.roll_no })), expires_at: new Date(Date.now() + 600_000).toISOString() } };
+    });
+  });
+
+  app.post<{ Body: { preview_id?: string; reason?: string; code?: string } }>('/v1/staff/tokens/apply', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const b = body(req);
+      const reason = String(b.reason ?? '').trim();
+      if (typeof b.preview_id !== 'string' || !UUID.test(b.preview_id) || !reason || reason.length > 300) return refuse(problem(reply, req, 422, 'invalid_request', 'A preview and a reason of 1 to 300 characters are needed.'));
+      const raw = await d.valkey.get(`staff:preview:${b.preview_id}`);
+      const pv = raw ? (JSON.parse(raw) as Preview) : undefined;
+      if (!pv || pv.admin !== s.id) return refuse(problem(reply, req, 409, 'preview_expired', 'This preview has expired or was already used. Make a new one.'));
+      if (!(await checkCode(d, req, reply, s, b.code))) return { refused: true };
+      if ((await d.valkey.getdel(`staff:preview:${b.preview_id}`)) === null) return refuse(problem(reply, req, 409, 'preview_expired', 'This preview has expired or was already used. Make a new one.'));
+      if (!pv.ids.length) return refuse(problem(reply, req, 422, 'no_people', 'The preview names nobody.'));
+      const jobId = await createJob(d.ledger, { admin: s.id, action: pv.action, ...(pv.amount ? { amount: pv.amount } : {}), reason, ids: pv.ids });
+      await audit(d.identity, s.id, `tokens.${pv.action}`, null, { job: jobId, people: pv.ids.length, amount: pv.amount ?? null, reason });
+      void runJob(d.ledger, jobId).catch((e) => req.log.error({ err: (e as Error).message, job: jobId }, 'token job failed'));
+      return { status: 202, body: { job_id: jobId } };
+    });
+  });
+
+  app.get<{ Params: { id: string } }>('/v1/staff/tokens/jobs/:id', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    const j = UUID.test(req.params.id) ? (await d.ledger.query(`SELECT state, done, people, tokens, skipped FROM token_jobs WHERE id = $1`, [req.params.id])).rows[0] : undefined;
+    if (!j) return problem(reply, req, 404, 'not_found', 'There is no such job.');
+    return reply.send({ state: j.state, done: j.done, people: j.people, tokens: Number(j.tokens), skipped: j.skipped });
+  });
+
+  // ---- requests of clubs (admins) ----
+  app.get<{ Querystring: Record<string, string> }>('/v1/staff/clubs/requests', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    const cur = decodeCursor(req.query.cursor);
+    if (cur === 'bad') return problem(reply, req, 400, 'invalid_request', 'The request is not valid.');
+    const n = limit(req.query.limit);
+    const { rows } = await d.identity.query(
+      `SELECT r.id AS rid, r.kind, r.amount, r.cpu, r.memory_gb, r.disk_gb, r.why, r.created_at, u.id AS uid, u.roll_no, u.real_name, u.display_name, u.email FROM club_requests r JOIN users u ON u.id = r.user_id
+        WHERE r.status = 'open' AND ($1::timestamptz IS NULL OR (r.created_at, r.id) > ($1, $2::uuid)) ORDER BY r.created_at, r.id LIMIT $3`,
+      [cur?.t ?? null, cur?.id ?? randomUUID(), n + 1],
+    );
+    const page = rows.slice(0, n);
+    const last = page[page.length - 1];
+    return reply.send({
+      items: page.map((r) => ({ id: r.rid, kind: r.kind, club: person({ ...r, id: r.uid }), amount: r.amount, cpu: r.cpu, memory_gb: r.memory_gb, disk_gb: r.disk_gb, why: r.why, created_at: (r.created_at as Date).toISOString() })),
+      next_cursor: rows.length > n && last ? encodeCursor({ t: (last.created_at as Date).toISOString(), id: last.rid }) : null,
+    });
+  });
+
+  app.post<{ Params: { id: string }; Body: { decision?: string; text?: string; code?: string } }>('/v1/staff/clubs/requests/:id/decision', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      const b = body(req);
+      const text = String(b.text ?? '').trim();
+      if (!UUID.test(req.params.id) || (b.decision !== 'yes' && b.decision !== 'no') || text.length > 1000) return refuse(problem(reply, req, 422, 'invalid_request', 'The decision is yes or no, with a text of at most 1000 characters.'));
+      const r = (await d.identity.query<{ id: string; user_id: string; kind: string; amount: number | null; status: string }>(`SELECT id, user_id, kind, amount, status FROM club_requests WHERE id = $1`, [req.params.id])).rows[0];
+      if (!r) return refuse(problem(reply, req, 404, 'not_found', 'There is no such request.'));
+      if (r.status !== 'open') return refuse(problem(reply, req, 409, 'already_decided', 'This request was already decided.'));
+      const tokens = b.decision === 'yes' && r.kind === 'tokens';
+      if (tokens && !(await checkCode(d, req, reply, s, b.code))) return { refused: true };
+      const upd = await d.identity.query(`UPDATE club_requests SET status = $2, decided_by = $3, decided_at = now(), decision_text = $4 WHERE id = $1 AND status = 'open'`, [r.id, b.decision, s.id, text || null]);
+      if (!upd.rowCount) return refuse(problem(reply, req, 409, 'already_decided', 'This request was already decided.'));
+      if (tokens) {
+        // Yes to tokens books them at once, under a key made from the request, so a repeat can never pay twice.
+        await adminBook(d.ledger, { action: 'give', amount: r.amount!, reason: `Club request approved${text ? `: ${text}` : ''}`.slice(0, 300), userId: r.user_id, key: `club:${r.id}` });
+      }
+      await audit(d.identity, s.id, 'club.decision', r.id, { decision: b.decision, kind: r.kind });
+      const what = r.kind === 'tokens' ? 'tokens' : r.kind === 'machine' ? 'a permanent Linux machine' : 'hosting';
+      await notify(d.identity, r.user_id, 'club_decision', b.decision === 'yes' ? `Your request for ${what} was approved` : `Your request for ${what} was not approved`, text || (b.decision === 'yes' ? (tokens ? `${r.amount} tokens were added to your balance.` : 'The team will set it up by hand and write to you.') : 'The team did not approve it this time.'));
+      return { status: 200, body: { id: r.id, decision: b.decision } };
+    });
+  });
+}

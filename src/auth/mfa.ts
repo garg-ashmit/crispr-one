@@ -66,21 +66,26 @@ function matchStep(secretBase32: string, token: string, now: number): number | u
  * requests at the same moment. `confirmed` selects the credential being enrolled (false) or the working one (true).
  */
 export async function verifyTotp(pool: Pool, key: Buffer, userId: string, token: string, opts: { confirmed: boolean; now?: number }): Promise<boolean> {
-  if (!/^\d{6}$/.test(token)) return false;
+  return (await verifyTotpResult(pool, key, userId, token, opts)) === 'ok';
+}
+
+/** Like verifyTotp, but says WHY a code was refused: 'used' = a right code of a time step that was already spent, 'wrong' = anything else. */
+export async function verifyTotpResult(pool: Pool, key: Buffer, userId: string, token: string, opts: { confirmed: boolean; now?: number }): Promise<'ok' | 'wrong' | 'used'> {
+  if (!/^\d{6}$/.test(token)) return 'wrong';
   const row = (await pool.query<{ id: string; secret_enc: string }>(
     `SELECT id, secret_enc FROM mfa_credentials WHERE user_id = $1 AND kind = 'totp' AND (confirmed_at IS NOT NULL) = $2
        AND (confirmed_at IS NOT NULL OR created_at > now() - make_interval(mins => $3))`, [userId, opts.confirmed, ENROL_MINUTES],
   )).rows[0];
-  if (!row) return false;
+  if (!row) return 'wrong';
   const secret = open(key, row.secret_enc, row.id);
-  if (!secret) return false;
+  if (!secret) return 'wrong';
   const step = matchStep(secret, token, opts.now ?? Date.now());
-  if (step === undefined) return false;
+  if (step === undefined) return 'wrong';
   const used = await pool.query(
     `UPDATE mfa_credentials SET last_step = $2, last_used_at = now(), confirmed_at = COALESCE(confirmed_at, now())
      WHERE id = $1 AND (last_step IS NULL OR last_step < $2)`, [row.id, step],
   );
-  return (used.rowCount ?? 0) === 1;
+  return (used.rowCount ?? 0) === 1 ? 'ok' : 'used';
 }
 
 const newRecoveryCode = (): string => {

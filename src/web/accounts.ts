@@ -44,8 +44,9 @@ export async function resolveGoogleAccount(identity: Pool, g: GoogleIdentity): P
       }
       const roll = parseRoll(email);
       const created = await c.query<{ id: string }>(
-        `INSERT INTO users (display_name, real_name, email, roll_no, roll_program, roll_year, roll_branch, roll_number) VALUES ($1, $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-        [cleanName(g.name, email), email, roll?.rollNo ?? null, roll?.program ?? null, roll?.year ?? null, roll?.branch ?? null, roll?.number ?? null],
+        `INSERT INTO users (display_name, real_name, email, roll_no, roll_program, roll_year, roll_branch, roll_number, approval) VALUES ($1, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        // A name-style e-mail (no roll number) works as a student and waits for a decision by staff.
+        [cleanName(g.name, email), email, roll?.rollNo ?? null, roll?.program ?? null, roll?.year ?? null, roll?.branch ?? null, roll?.number ?? null, roll ? 'approved' : 'waiting'],
       );
       const id = created.rows[0]!.id;
       await c.query(`INSERT INTO identities (user_id, provider, subject) VALUES ($1, 'google', $2)`, [id, g.sub]);

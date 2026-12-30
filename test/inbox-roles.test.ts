@@ -85,10 +85,12 @@ describe('the notice receiver role (crisper_inbox_receiver)', () => {
 });
 
 describe("the portal's role (crisper_identity_app)", () => {
-  it('reads notices, marks them read and deletes them; it cannot write a notice or change its text', async () => {
+  it('reads notices, marks them read and deletes them; it can write only the team answers, never another notice, and cannot change a text', async () => {
     const id = (await asApp.query('SELECT id FROM notices WHERE user_id = $1 LIMIT 1', [user])).rows[0].id as string;
     expect((await asApp.query('UPDATE notices SET read_at = now(), updated_at = now() WHERE id = $1', [id])).rowCount).toBe(1);
-    await denied(asApp, `INSERT INTO notices (user_id, kind, title, body, source_event_id) VALUES ($1,'welcome','t','b',$2)`, [user, randomUUID()]);
+    await denied(asApp, `INSERT INTO notices (user_id, kind, title, body, source_event_id) VALUES ($1,'welcome','t','b',$2)`, [user, randomUUID()]); // not a team answer
+    await denied(asApp, `INSERT INTO notices (user_id, kind, title, body, source_event_id) VALUES ($1,'token_earned','t','b',$2)`, [user, randomUUID()]);
+    await asApp.query(`INSERT INTO notices (user_id, kind, title, body, source_event_id) VALUES ($1,'help_reply','t','b',$2)`, [user, randomUUID()]); // a team answer is allowed
     await denied(asApp, `UPDATE notices SET title = 'tampered' WHERE id = $1`, [id]);
     await denied(asApp, `UPDATE notices SET user_id = $2 WHERE id = $1`, [id, randomUUID()]);
     await denied(asApp, 'SELECT * FROM inbox_events');

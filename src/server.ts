@@ -12,6 +12,10 @@ import { S3Store } from './storage/store.js';
 import { Mailer } from './mail/mailer.js';
 import { registerLedgerApi } from './ledger/api.js';
 import { registerInboxApi } from './inbox/api.js';
+import { registerStaffApi } from './staff/api.js';
+import { resumeJobs } from './staff/tokens.js';
+import { endEverything } from './auth/account-delete.js';
+import { Clamd, scanWaiting, sweepDone } from './help/scan.js';
 
 const cfg = loadConfig();
 
@@ -31,9 +35,10 @@ const provider = createProvider({
   issuer: cfg.issuer, jwks: cfg.oidcJwks, cookieKeys: cfg.cookieKeys, valkey, identity, sessions: cfg.sessions,
   portalBase: cfg.issuer, devClients: cfg.devFakeLogin, extraClients: cfg.extraClients, serviceClients: cfg.serviceClients,
 });
+const store = cfg.s3 ? new S3Store(cfg.s3) : undefined;
 if (cfg.devSeed) await seedDevData(identity, ledger);
 const web = (a: Parameters<typeof registerWeb>[0]) =>
-  registerWeb(a, { issuer: cfg.issuer, sessions: cfg.sessions, identity, ledger, valkey, provider, devFakeLogin: cfg.devFakeLogin, google: cfg.google, ...(cfg.mfaKey ? { mfaKey: cfg.mfaKey } : {}), ...(cfg.mail ? { mailer: new Mailer(cfg.mail) } : {}), devLoginAllow: cfg.devLoginAllow, sharedAddresses: cfg.sharedAddresses, tokenExemptRoles: cfg.tokenExemptRoles, store: cfg.s3 ? new S3Store(cfg.s3) : undefined, envName: cfg.envName });
+  registerWeb(a, { issuer: cfg.issuer, sessions: cfg.sessions, identity, ledger, valkey, provider, devFakeLogin: cfg.devFakeLogin, google: cfg.google, ...(cfg.mfaKey ? { mfaKey: cfg.mfaKey } : {}), ...(cfg.mail ? { mailer: new Mailer(cfg.mail) } : {}), devLoginAllow: cfg.devLoginAllow, sharedAddresses: cfg.sharedAddresses, tokenExemptRoles: cfg.tokenExemptRoles, store, envName: cfg.envName });
 
 const pub = buildApp('public', { logLevel: cfg.logLevel, checks, outbox: ledger, web, trustProxy: cfg.trustProxy, publicApi: (a) => registerInboxApi(a, { identity, jwks: cfg.oidcJwks, issuer: cfg.issuer }) });
 const internal = buildApp('internal', {
@@ -41,7 +46,11 @@ const internal = buildApp('internal', {
   checks,
   outbox: ledger, // monitoring scrapes the internal listener (127.0.0.1:18081/metrics)
   trustProxy: cfg.trustProxy,
-  api: (a) => registerLedgerApi(a, { ledger, identity, jwks: cfg.oidcJwks, issuer: cfg.issuer, exemptRoles: cfg.tokenExemptRoles }),
+  api: async (a) => {
+    await registerLedgerApi(a, { ledger, identity, jwks: cfg.oidcJwks, issuer: cfg.issuer, exemptRoles: cfg.tokenExemptRoles });
+    // The staff API (STAFF_API.txt): the moderator portal calls it with the token of the person who clicked. Internal listener only.
+    await registerStaffApi(a, { identity, ledger, valkey, jwks: cfg.oidcJwks, issuer: cfg.issuer, exemptRoles: cfg.tokenExemptRoles, endEverything: (id) => endEverything(valkey, id), ...(cfg.mfaKey ? { mfaKey: cfg.mfaKey } : {}), ...(store ? { store } : {}) });
+  },
 });
 
 await pub.listen({ port: cfg.port, host: '0.0.0.0' });
@@ -78,6 +87,17 @@ const holdSweep = setInterval(() => {
   void sweepExpired(ledger).catch((err) => pub.log.error({ err }, 'hold sweep failed'));
 }, 60_000);
 holdSweep.unref();
+
+// Staff token jobs that were running when the process stopped go on, and every minute: help files are scanned for viruses (a scanner that cannot be
+// reached just means they wait) and requests 90 days after "done" are deleted.
+void resumeJobs(ledger, (m) => pub.log.error(m)).catch((err) => pub.log.error({ err }, 'resuming token jobs failed'));
+const clamHost = (process.env.CLAMAV_HOST ?? '').trim();
+const scanner = clamHost ? new Clamd(clamHost, Number(process.env.CLAMAV_PORT) || 3310) : undefined;
+const helpSweep = setInterval(() => {
+  if (store && scanner) void scanWaiting(identity, store, scanner).catch((err) => pub.log.error({ err }, 'help file scan failed'));
+  void sweepDone(identity, store).catch((err) => pub.log.error({ err }, 'help sweep failed'));
+}, 60_000);
+helpSweep.unref();
 
 // Graceful shutdown on SIGTERM: stop accepting, drain, close pools.
 async function stop(signal: string): Promise<void> {

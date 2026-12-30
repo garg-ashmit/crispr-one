@@ -189,8 +189,10 @@ export async function write(pool: Pool, r: WriteRequest, opts: WriteOptions = {}
     const delta = r.kind === 'earn' ? amount : -amount;
     let balanceAfter: number;
     try {
-      const upd = await c.query<{ balance: string }>('UPDATE accounts SET balance = balance + $2 WHERE id = $1 RETURNING balance', [userAcct, delta]);
-      balanceAfter = Number(upd.rows[0]!.balance);
+      // A frozen balance cannot be spent (earning goes on): it takes the same way out as "not enough tokens".
+      const upd = await c.query<{ balance: string }>('UPDATE accounts SET balance = balance + $2 WHERE id = $1 AND ($2::bigint > 0 OR NOT frozen) RETURNING balance', [userAcct, delta]);
+      if (!upd.rows[0]) throw new InsufficientFundsError();
+      balanceAfter = Number(upd.rows[0].balance);
     } catch (e) {
       if ((e as { code?: string }).code === PG_CHECK_VIOLATION) throw new InsufficientFundsError();
       throw e;
@@ -202,7 +204,7 @@ export async function write(pool: Pool, r: WriteRequest, opts: WriteOptions = {}
       if (cap.rows[0]) {
         const today = await c.query<{ earned: string }>(
           `SELECT COALESCE(SUM(amount), 0) AS earned FROM token_activity
-            WHERE user_id = $1 AND amount > 0 AND at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+            WHERE user_id = $1 AND amount > 0 AND reason NOT IN ('staff_give', 'transfer_received') AND at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
           [r.userId],
         );
         if (Number(today.rows[0]!.earned) + amount > Number(cap.rows[0].value)) throw new DailyCapError();

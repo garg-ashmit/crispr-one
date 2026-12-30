@@ -94,6 +94,8 @@ export async function registerLedgerApi(app: FastifyInstance, d: LedgerApiDeps):
     if (!user) return problem(reply, req, 404, 'unknown_user', 'No such user');
     if (user.status !== 'active') return problem(reply, req, 409, 'account_inactive', 'This account is not active');
     if (isTokenExempt(user.roles, d.exemptRoles)) return problem(reply, req, 409, 'exempt_role', 'This account is outside the token system');
+    // A club does not earn: it gets tokens only by a request that an admin approves. It may spend.
+    if (kind === 'earn' && user.roles.includes('club')) return problem(reply, req, 409, 'club_no_earn', 'Club accounts do not earn tokens');
     try {
       const r = await write(
         d.ledger,

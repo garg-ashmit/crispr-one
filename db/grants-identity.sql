@@ -27,3 +27,11 @@ BEGIN
     GRANT SELECT (user_id, key, enabled) ON user_preferences TO crisper_inbox_receiver;
   END IF;
 END $$;
+
+-- Help requests, their files and replies, and club requests are the running app's own tables.
+GRANT SELECT, INSERT, UPDATE, DELETE ON help_requests, help_files, help_replies, club_requests TO crisper_identity_app;
+-- The app writes ONE kind of notice itself: the answer of a person on the team (a reply to a help request, the decision on a club request or
+-- on a name-style account). Events from other apps still come only through the receiver. The app can add a row (not change one).
+GRANT INSERT (user_id, kind, title, body, source_event_id) ON notices TO crisper_identity_app;
+-- Who decided and when, for name-style accounts.
+GRANT UPDATE (roles, approval, decided_at, decided_by, updated_at) ON users TO crisper_identity_app;

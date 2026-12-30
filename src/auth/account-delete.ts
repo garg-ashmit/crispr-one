@@ -49,7 +49,7 @@ export interface DeleteReport {
 const PRODUCER = 'crisper-one';
 
 /** Every key of a model whose JSON says it belongs to this account (a small keyspace: an operator command, not a request path). */
-async function keysOfAccount(valkey: Redis, model: 'Session' | 'Grant', accountId: string): Promise<string[]> {
+export async function keysOfAccount(valkey: Redis, model: 'Session' | 'Grant', accountId: string): Promise<string[]> {
   const found: string[] = [];
   let cursor = '0';
   do {
@@ -149,5 +149,18 @@ export async function announceDeleted(ledger: Pool, userId: string, releaseHolds
     throw e;
   } finally {
     c.release();
+  }
+}
+
+/** Ends everything a person is signed in with: portal sessions, the provider's sessions and every grant with its tokens (refresh tokens included). */
+export async function endEverything(valkey: Redis, userId: string): Promise<void> {
+  for (const id of await valkey.smembers(`portal:user:${userId}`)) await valkey.del(`portal:session:${id}`);
+  await valkey.del(`portal:user:${userId}`);
+  for (const k of await keysOfAccount(valkey, 'Session', userId)) await valkey.del(k);
+  for (const k of await keysOfAccount(valkey, 'Grant', userId)) {
+    const grantId = k.slice('oidc:Grant:'.length);
+    const tokens = await valkey.lrange(`oidc:grant:${grantId}`, 0, -1);
+    if (tokens.length) await valkey.del(...tokens);
+    await valkey.del(`oidc:grant:${grantId}`, k);
   }
 }

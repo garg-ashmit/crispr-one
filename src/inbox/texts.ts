@@ -89,6 +89,16 @@ function rental(userId: string, d: Data, links: Links): NewNotice | null {
   }
 }
 
+/** Texts for tokens that moved between people or were changed by the team. The other person's name comes in `reference` as "from Name" or "to Name". */
+function tokenSpecial(reason: string, reference: string, amount: number, balance: number): { title: string; body: string } | null {
+  const who = reference.replace(/^(from|to) /, '') || 'someone';
+  if (reason === 'transfer_received') return { title: `${who} sent you ${tokens(amount)}`, body: `${who} sent you ${tokens(amount)}. New balance: ${balance}.` };
+  if (reason === 'transfer_sent') return { title: `You sent ${tokens(amount)} to ${who}`, body: `You sent ${tokens(amount)} to ${who}. New balance: ${balance}.` };
+  if (reason === 'staff_give') return { title: `The team gave you ${tokens(amount)}`, body: `The team gave you ${tokens(amount)}. New balance: ${balance}.` };
+  if (reason === 'staff_take') return { title: `The team took ${tokens(amount)}`, body: `The team took ${tokens(amount)} from your balance. New balance: ${balance}.` };
+  return null;
+}
+
 export function noticeFor(type: string, data: Data, links: Links): NewNotice | null {
   switch (type) {
     case 'upload.approved': {
@@ -109,6 +119,8 @@ export function noticeFor(type: string, data: Data, links: Links): NewNotice | n
       };
     case 'token.earned': {
       const amount = num(data.amount);
+      const special = tokenSpecial(String(data.reason ?? ''), clean(data.reference, 120), amount, num(data.balance_after));
+      if (special) return { userId: String(data.user_id), kind: 'token_earned', switch: 'token_changes', ...special, link: orNull(links.tokens) };
       return {
         userId: String(data.user_id), kind: 'token_earned', switch: 'token_changes',
         title: `You earned ${tokens(amount)}`,
@@ -118,6 +130,8 @@ export function noticeFor(type: string, data: Data, links: Links): NewNotice | n
     }
     case 'token.spent': {
       const amount = num(data.amount);
+      const special = tokenSpecial(String(data.reason ?? ''), clean(data.reference, 120), amount, num(data.balance_after));
+      if (special) return { userId: String(data.user_id), kind: 'token_spent', switch: 'token_changes', ...special, link: orNull(links.tokens) };
       return {
         userId: String(data.user_id), kind: 'token_spent', switch: 'token_changes',
         title: `You spent ${tokens(amount)}`,

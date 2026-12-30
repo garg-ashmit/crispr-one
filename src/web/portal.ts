@@ -14,7 +14,8 @@ import { checkTicket, describeBrowser, DEVICE_LINK_DAYS, endSessions, handleOf, 
 import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from '../sessionPolicy.js';
 import { appUrl } from './apps.js';
 import { zip } from './dataExport.js';
-import { choosePage, inboxPage, accountPage, peoplePage, devicePage, type Profile, docsPage, helpPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
+import { registerHelp } from './help.js';
+import { choosePage, inboxPage, accountPage, peoplePage, devicePage, type Profile, docsPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
 import { getPrefs, PREF_KEYS, setPref, tilesFor, type PrefSlot, type Tile } from './apps.js';
 import { isTokenExempt } from '../ledger/exempt.js';
 import { ipAllowed, parseAllowList } from './net.js';
@@ -739,7 +740,8 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       s.showTokens ? balance(ctx.ledger, s.sub) : 0,
       s.showTokens ? activity(ctx.ledger, s.sub, 4) : { items: [], next: null },
     ]);
-    return reply.type('text/html').send(homePage(s, bal, recent.items.map(toRow), s.tiles));
+    const waiting = (await ctx.identity.query<{ approval: string }>('SELECT approval FROM users WHERE id = $1', [s.sub])).rows[0]?.approval === 'waiting';
+    return reply.type('text/html').send(homePage(s, bal, recent.items.map(toRow), s.tiles, waiting));
   });
 
   app.get<{ Querystring: { cursor?: string } }>('/tokens', async (req, reply) => {
@@ -890,6 +892,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   });
 
   const csrfOk = (s: { csrf: string }, given: unknown): boolean => typeof given === 'string' && safeEqual(given, s.csrf);
+  registerHelp(app, { identity: ctx.identity, valkey: ctx.valkey, ...(ctx.store ? { store: ctx.store } : {}), ...(ctx.envName ? { envName: ctx.envName } : {}) }, { session, csrfOk, audit });
   registerSecurity(app, { identity: ctx.identity, valkey: ctx.valkey, mfaKey: ctx.mfaKey }, { session, csrfOk, audit, revokeSessions, addrKey });
 
   app.post<{ Body: { csrf?: string; displayName?: string; bio?: string; github?: string } }>('/account/edit', async (req, reply) => {
@@ -1028,11 +1031,6 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     const s = await session(req, reply);
     if (!s) return reply;
     return reply.type('text/html').send(docsPage(s));
-  });
-  app.get('/help', async (req, reply) => {
-    const s = await session(req, reply);
-    if (!s) return reply;
-    return reply.type('text/html').send(helpPage(s));
   });
 
   app.post<{ Body: { csrf?: string } }>('/logout', async (req, reply) => {
