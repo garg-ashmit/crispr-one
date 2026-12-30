@@ -17,3 +17,13 @@ document.addEventListener('change', function (e) {
     ul.appendChild(li);
   });
 });
+
+// A form with data-wait shows its note when it is sent: with big files the answer can take a while.
+document.addEventListener('submit', function (e) {
+  var f = e.target;
+  if (!f || !f.dataset || !f.dataset.wait) return;
+  var n = document.getElementById(f.dataset.wait);
+  if (n) n.hidden = false;
+  var b = f.querySelector('button[type=submit]');
+  if (b) setTimeout(function () { b.disabled = true; }, 0);
+});

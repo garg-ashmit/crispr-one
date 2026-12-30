@@ -113,7 +113,7 @@ describe('over https behind the gate', () => {
     await tight.ready();
     try {
       const email = `tight.${randomUUID().slice(0, 6)}@example.edu`;
-      const id = (await identity.query(`INSERT INTO users (display_name, email, roles) VALUES ('Tight', $1, '{admin}') RETURNING id`, [email])).rows[0].id as string;
+      const id = (await identity.query(`INSERT INTO users (display_name, email, roles) VALUES ('Tight', $1, '{moderator}') RETURNING id`, [email])).rows[0].id as string;
       await setPassword(identity, id, email, GOOD);
       const signIn = async (enrolSecret?: string) => {
         const b = new Browser(tight, GATE, ISSUER);

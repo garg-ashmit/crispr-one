@@ -37,11 +37,13 @@ export interface MfaHelpers {
   interaction: (req: FastifyRequest<{ Params: { uid: string } }>, reply: FastifyReply) => Promise<{ uid: string; prompt: { name: string } } | undefined>;
   finish: (req: FastifyRequest, reply: FastifyReply, accountId: string, amr: string[], acr?: string) => Promise<FastifyReply>;
   revokeSessions: (sub: string) => Promise<void>;
-  audit: (action: string, actor: string | null) => Promise<unknown>;
+  audit: (action: string, actor: string | null, detail?: Record<string, unknown>) => Promise<unknown>;
   addrKey: AddrKey;
 }
 
 const enc = encodeURIComponent;
+/** What the history of a staff sign-in records besides the time: the browser and the address. */
+const whoIs = (req: FastifyRequest): Record<string, unknown> => ({ ua: String(req.headers['user-agent'] ?? '').slice(0, 200), ip: req.ip });
 const fail = (reply: FastifyReply, status: number, title: string, message: string) => reply.code(status).type('text/html').send(errorPage(title, message));
 const cookiePath = (uid: string) => `/interaction/${enc(uid)}`;
 
@@ -135,7 +137,7 @@ export function registerMfa(app: FastifyInstance, ctx: MfaContext, h: MfaHelpers
     const okUser = await hit(ctx.valkey, userKey, FAILS, WINDOW);
     const okIp = await hit(ctx.valkey, h.addrKey(req.ip, 'mfa', req.params.uid), PER_IP, WINDOW);
     if (!okUser || !okIp) {
-      if (await once(ctx.valkey, `rl:mfa:lockaudit:${keyOf(st.userId)}`, WINDOW)) await h.audit('mfa.locked', st.userId);
+      if (await once(ctx.valkey, `rl:mfa:lockaudit:${keyOf(st.userId)}`, WINDOW)) await h.audit('mfa.locked', st.userId, whoIs(req));
       return fail(reply, 429, 'Too many attempts', 'Too many wrong codes. Wait 15 minutes and sign in again.');
     }
 
@@ -156,6 +158,7 @@ export function registerMfa(app: FastifyInstance, ctx: MfaContext, h: MfaHelpers
           submit: 'I have saved them, continue',
         }));
       }
+      if (st.staff) await h.audit('mfa.failed', st.userId, whoIs(req));
       return page(reply, st, 'That code is wrong or has expired. Check the time on your phone and try the next code.', 401);
     }
 
@@ -168,7 +171,7 @@ export function registerMfa(app: FastifyInstance, ctx: MfaContext, h: MfaHelpers
     } else if (looksLikeRecovery(raw) && (await useRecoveryCode(ctx.identity, key, st.userId, raw))) {
       // A recovery code proves the person; the old authenticator and codes are gone. Staff then set up a new one (below).
       await removeSecondFactors(ctx.identity, st.userId);
-      await h.audit('mfa.recovery_used', st.userId);
+      await h.audit('mfa.recovery_used', st.userId, whoIs(req));
       await h.revokeSessions(st.userId);
       await clear(ctx.valkey, userKey);
       // Anyone who chose their own two-step verification is signed in now with it OFF (they can turn it on again in Account). Staff must enrol anew first.
@@ -176,6 +179,7 @@ export function registerMfa(app: FastifyInstance, ctx: MfaContext, h: MfaHelpers
       await ctx.valkey.set(stateKey(p.id), JSON.stringify({ ...st, stage: 'enrol' } satisfies Pending), 'EX', WINDOW);
       return reply.redirect(`${cookiePath(st.uid)}/mfa`, 303);
     }
+    if (st.staff) await h.audit('mfa.failed', st.userId, whoIs(req));
     return page(reply, st, 'That code is wrong or has already been used.', 401);
   });
 
@@ -189,7 +193,7 @@ export function registerMfa(app: FastifyInstance, ctx: MfaContext, h: MfaHelpers
   /** The second factor is proven: finish the OIDC sign-in with acr = mfa. The parked state is single use. */
   async function done(req: FastifyRequest, reply: FastifyReply, p: { id: string; st: Pending }): Promise<FastifyReply> {
     if ((await ctx.valkey.del(stateKey(p.id))) !== 1) return fail(reply, 400, 'Sign-in expired', 'This step was already completed or took too long. If you are already signed in, open the home page; otherwise start again from the service you came from.');
-    await h.audit('signin.mfa', p.st.userId);
+    await h.audit('signin.mfa', p.st.userId, { ...whoIs(req), staff: p.st.staff });
     return h.finish(req, reply, p.st.userId, [p.st.first, 'otp'], MFA_ACR);
   }
 

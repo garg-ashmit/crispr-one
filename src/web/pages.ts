@@ -275,7 +275,7 @@ export function sendPage(
     available: o.available, message: o.message ?? '', messageColor: o.ok ? GOOD : BAD, roll: o.roll ?? '',
     stepFind: !o.to, stepConfirm: !!o.to,
     key: o.key ?? '', amount: o.amount ?? '', warnLarge: !!o.warnLarge, warnDay: !!o.warnDay,
-    realName: o.to?.realName ?? '', displayName: o.to?.displayName ?? '', avatar: o.to ? avatarHtml({ sub: o.to.sub, avatarV: o.to.avatarV, name: o.to.realName }) : '',
+    realName: o.to?.realName ?? '', displayName: o.to?.displayName ?? '', shownName: o.to ? (o.to.displayName.trim() && o.to.displayName.trim().toLowerCase() !== o.to.realName.trim().toLowerCase() ? `${o.to.displayName.trim()} (${o.to.realName.trim()})` : o.to.realName) : '', avatar: o.to ? avatarHtml({ sub: o.to.sub, avatarV: o.to.avatarV, name: o.to.realName }) : '',
   });
 }
 

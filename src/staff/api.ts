@@ -148,10 +148,10 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
     const f = UUID.test(req.params.fileId) ? (await d.identity.query<{ name: string; object_key: string; state: string }>(`SELECT name, object_key, state FROM help_files WHERE id = $1 AND request_id = $2`, [req.params.fileId, r.rid])).rows[0] : undefined;
     if (!f || f.state === 'refused') return problem(reply, req, 404, 'not_found', 'There is no such file.');
     if (f.state !== 'ok') return problem(reply, req, 409, 'file_not_ready', 'The file has not been checked for viruses yet. Try again in a few minutes.');
-    const obj = d.store ? await d.store.get(f.object_key) : undefined;
+    const obj = d.store ? await d.store.getStream(f.object_key) : undefined;
     if (!obj) return problem(reply, req, 404, 'not_found', 'There is no such file.');
     const h = serveHeaders(f.name);
-    return reply.header('Content-Disposition', h.disposition).header('X-Content-Type-Options', 'nosniff').header('Content-Security-Policy', "default-src 'none'; sandbox").type(h.type).send(obj.body);
+    return reply.header('Content-Disposition', h.disposition).header('X-Content-Type-Options', 'nosniff').header('Content-Security-Policy', "default-src 'none'; sandbox").type(h.type).send(obj.stream);
   });
 
   app.post<{ Params: { id: string }; Body: { text?: string } }>('/v1/staff/help/:id/reply', async (req, reply) => {

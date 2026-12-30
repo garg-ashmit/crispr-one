@@ -31,6 +31,13 @@ export function registerSend(app: FastifyInstance, ctx: { identity: Pool; ledger
     const r = (await ctx.identity.query<{ roles: string[]; status: string }>('SELECT roles, status FROM users WHERE id = $1', [userId])).rows[0];
     return !!r && r.status === 'active' && !r.roles.includes('teacher') && !r.roles.includes('club');
   }
+  /** "Stage name (Real name)": the real name is always there, so nobody can pass as somebody else with a made-up stage name. Just the real name when both are the same. */
+  const full = (stage: string, real: string): string => (stage.trim() && stage.trim().toLowerCase() !== real.trim().toLowerCase() ? `${stage.trim()} (${real.trim()})` : real.trim());
+  /** The name in history and notices is the real one from the database, never the free display name (somebody could call themselves "Crispr Team"). */
+  async function realName(userId: string): Promise<string> {
+    const r = (await ctx.identity.query<{ real_name: string | null; display_name: string }>('SELECT real_name, display_name FROM users WHERE id = $1', [userId])).rows[0];
+    return full(r?.display_name ?? '', r?.real_name?.trim() || r?.display_name || 'A student');
+  }
   async function findPerson(roll: string) {
     const r = (await ctx.identity.query<{ id: string; real_name: string | null; display_name: string; roll_no: string; roles: string[]; v: string | null }>(
       `SELECT id, real_name, display_name, roll_no, roles, (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE roll_no = $1 AND status = 'active'`, [roll])).rows[0];
@@ -88,7 +95,7 @@ export function registerSend(app: FastifyInstance, ctx: { identity: Pool; ledger
       return again('Please confirm.', { warnLarge: warnLarge && b.confirm_large !== '1', warnDay: warnDay && b.confirm_day !== '1' });
     }
     try {
-      await send(ctx.ledger, { from: s.sub, to: to.sub, amount, idempotencyKey: key, fromName: s.name, toName: to.realName });
+      await send(ctx.ledger, { from: s.sub, to: to.sub, amount, idempotencyKey: key, fromName: await realName(s.sub), toName: full(to.displayName, to.realName) });
     } catch (e) {
       if (e instanceof TransferRefused) return again(e.code === 'frozen' ? 'Your tokens are frozen, so you cannot send them now. Ask the team.' : 'You cannot send tokens to your own account.');
       if (e instanceof IdempotencyConflictError) return again('That send was already made with other numbers. Start again.');

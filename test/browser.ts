@@ -5,7 +5,7 @@ export const ISSUER = 'http://localhost:18080';
 
 // ---- a tiny browser: cookie jar with paths, manual redirect following ----
 export class Browser {
-  jar = new Map<string, { value: string; path: string }>();
+  jar = new Map<string, { value: string; path: string; maxAge?: string }>();
   constructor(readonly a: FastifyInstance, private readonly remote?: string, private readonly issuer: string = ISSUER) {}
   private get https(): boolean { return this.issuer.startsWith('https://'); }
   private store(setCookie: string[] | string | undefined): void {
@@ -16,7 +16,7 @@ export class Browser {
       const path = attrs.find((x) => /^path=/i.test(x))?.slice(5) ?? '/';
       const maxAge = attrs.find((x) => /^max-age=/i.test(x))?.slice(8);
       if (value === '' || maxAge === '0' || attrs.some((x) => /^expires=Thu, 01 Jan 1970/i.test(x))) this.jar.delete(name!);
-      else this.jar.set(name!, { value, path });
+      else this.jar.set(name!, { value, path, ...(maxAge !== undefined ? { maxAge } : {}) });
     }
   }
   cookieHeader(url = '/'): string {

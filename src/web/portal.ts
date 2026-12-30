@@ -44,6 +44,8 @@ import { objectKey, type ObjectStore } from '../storage/store.js';
 import { assets } from './render.js';
 
 export interface WebContext {
+  /** Who may upload to the Help page now (tests use other numbers). */
+  uploadGate?: import('../help/gate.js').UploadGate;
   /** Session lifetimes and browser limits (settings); the defaults are the operator's values. */
   sessions?: SessionPolicy;
   issuer: string;
@@ -98,8 +100,10 @@ interface PortalSession extends PlaceSession {
 
 export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promise<void> {
   const policy = ctx.sessions ?? DEFAULT_SESSIONS;
-  const lifetimes = (staff: boolean) => lifetimesOf(policy, staff);
-  const maxSessions = (staff: boolean) => maxSessionsOf(policy, staff);
+  /** A sign-in with the role admin has its own lifetimes and limit (ADMIN_*); the roles are those of the sign-in. */
+  const isAdminRoles = (roles: readonly string[] | undefined): boolean => !!roles?.includes('admin');
+  const lifetimes = (staff: boolean, roles?: readonly string[]) => lifetimesOf(policy, staff, isAdminRoles(roles));
+  const maxSessions = (staff: boolean, roles?: readonly string[]) => maxSessionsOf(policy, staff, isAdminRoles(roles));
   // welcome_mail_total{result="capped"} above 0 means the daily cap was hit: the operator's alert rule watches it
   const welcomes = new Counter({ name: 'welcome_mail_total', help: 'Welcome messages by result', labelNames: ['result'], registers: [app.metricsRegistry] });
   const secure = ctx.issuer.startsWith('https://');
@@ -198,8 +202,9 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   });
 
   // ---- portal: our own first-party client of the provider (authorization code + PKCE) ----
-  const setSession = (reply: FastifyReply, name: string, id: string, ttl: number): void => {
-    void reply.setCookie(name, id, { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: ttl });
+  /** ttl undefined = a cookie without a lifetime: the browser drops it when it is closed (admins). */
+  const setSession = (reply: FastifyReply, name: string, id: string, ttl?: number): void => {
+    void reply.setCookie(name, id, { httpOnly: true, sameSite: 'lax', secure, path: '/', ...(ttl === undefined ? {} : { maxAge: ttl }) });
   };
 
   app.get('/favicon.ico', async (_req, reply) => reply.header('Cache-Control', 'public, max-age=86400').type('image/png').send(assets.get('logo-on-light.png')!.data));
@@ -314,8 +319,8 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     const ids = await ctx.valkey.smembers(`portal:user:${sub}`);
     for (const id of ids) if (id !== keep) await ctx.valkey.multi().del(`portal:session:${id}`).srem(`portal:user:${sub}`, id).exec();
   };
-  const audit = (action: string, actor: string | null): Promise<unknown> =>
-    ctx.identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, $2, $3, '{}')`, [actor, action, actor]).catch(() => undefined);
+  const audit = (action: string, actor: string | null, detail: Record<string, unknown> = {}): Promise<unknown> =>
+    ctx.identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, $2, $3, $4)`, [actor, action, actor, JSON.stringify(detail)]).catch(() => undefined);
   /** Finishes the OIDC interaction. `amr` (RFC 8176) records how the person signed in, for the ID token and the Account page. */
   const finishWith = async (req: FastifyRequest, reply: FastifyReply, accountId: string, amr: string[], acr?: string) => {
     reply.hijack();
@@ -674,7 +679,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     }
     // At the limit nothing is ended silently: the person sees the list and chooses.
     const places = placesOf(await liveSessions(ctx.valkey, s.sub), handleKey);
-    if (usedPlaces(places) + 1 > maxSessions(staff)) {
+    if (usedPlaces(places) + 1 > maxSessions(staff, roles)) {
       const token = b64(32);
       await ctx.valkey.set(`portal:pending:${token}`, JSON.stringify({ s, csrf: b64(24), next: req.cookies[NEXT_COOKIE] ?? '' }), 'EX', 600);
       setSession(reply, PENDING_COOKIE, token, 600);
@@ -686,8 +691,8 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
 
   const startSession = async (req: FastifyRequest, reply: FastifyReply, s: PortalSession) => {
     const id = b64(32);
-    await ctx.valkey.multi().set(`portal:session:${id}`, JSON.stringify(s), 'EX', lifetimes(s.staff).idle).sadd(`portal:user:${s.sub}`, id).expire(`portal:user:${s.sub}`, 366 * 24 * 3600).exec();
-    setSession(reply, SESSION_COOKIE, id, lifetimes(s.staff).abs);
+    await ctx.valkey.multi().set(`portal:session:${id}`, JSON.stringify(s), 'EX', lifetimes(s.staff, s.roles).idle).sadd(`portal:user:${s.sub}`, id).expire(`portal:user:${s.sub}`, 366 * 24 * 3600).exec();
+    setSession(reply, SESSION_COOKIE, id, isAdminRoles(s.roles) ? undefined : lifetimes(s.staff, s.roles).abs);
     void reply.clearCookie(FLOW_COOKIE, { path: '/', secure });
     void reply.clearCookie(PENDING_COOKIE, { path: '/', secure });
     const next = SAFE_NEXT.includes(req.cookies[NEXT_COOKIE] ?? '') ? req.cookies[NEXT_COOKIE]! : '/';
@@ -703,7 +708,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   };
   const chooserPage = async (p: NonNullable<Awaited<ReturnType<typeof pending>>>, message = '') => {
     const places = placesOf(await liveSessions(ctx.valkey, p.s.sub), handleKey, undefined);
-    return choosePage({ csrf: p.csrf, places, limit: maxSessions(p.s.staff), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), message });
+    return choosePage({ csrf: p.csrf, places, limit: maxSessions(p.s.staff, p.s.roles), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), message });
   };
   app.get('/auth/choose', async (req, reply) => {
     const p = await pending(req);
@@ -720,7 +725,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     await endSessions(ctx.valkey, p.s.sub, hit.ids);
     await audit('session.ended_by_choice', p.s.sub);
     const left = placesOf(await liveSessions(ctx.valkey, p.s.sub), handleKey, undefined);
-    if (usedPlaces(left) + 1 > maxSessions(p.s.staff)) return reply.type('text/html').send(await chooserPage(p, 'Signed out. You need to free one more place.'));
+    if (usedPlaces(left) + 1 > maxSessions(p.s.staff, p.s.roles)) return reply.type('text/html').send(await chooserPage(p, 'Signed out. You need to free one more place.'));
     await ctx.valkey.del(`portal:pending:${p.token}`);
     return startSession(req, reply, p.s);
   });
@@ -732,7 +737,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       const raw = await ctx.valkey.get(`portal:session:${id}`);
       if (raw) {
         const s = JSON.parse(raw) as PortalSession;
-        const l = lifetimes(s.staff);
+        const l = lifetimes(s.staff, s.roles);
         if (Date.now() - s.createdAt < l.abs * 1000) {
           await ctx.valkey.expire(`portal:session:${id}`, l.idle);
           return { ...s, id, showTokens: !s.exempt, tiles: await tilesFor(ctx.identity, s.roles), unread: await unreadCount(ctx.identity, s.sub).catch(() => null) };
@@ -791,7 +796,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     const [prefs, profile, places] = await Promise.all([getPrefs(ctx.identity, s.sub), loadProfile(s.sub), placesFor(s)]);
     const msg = ({ ended: 'Signed out there.', mood: 'Your mood was saved.' } as Record<string, string>)[req.query.msg ?? ''];
     return reply.type('text/html').send(
-      accountPage(s, { prefs, hasPassword: await hasPassword(ctx.identity, s.sub), hasMfa: await hasSecondFactor(ctx.identity, s.sub), profile, places, limit: maxSessions(s.staff), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), otherApps: otherApps(), ...(msg ? { message: msg } : {}) }),
+      accountPage(s, { prefs, hasPassword: await hasPassword(ctx.identity, s.sub), hasMfa: await hasSecondFactor(ctx.identity, s.sub), profile, places, limit: maxSessions(s.staff, s.roles), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), otherApps: otherApps(), ...(msg ? { message: msg } : {}) }),
     );
   });
 
@@ -902,6 +907,8 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
       if (e instanceof TicketError) return reply.code(400).send({ message: e.message });
       throw e;
     }
+    // An admin sign-in stays one browser with its own short lifetimes: a device link changes nothing there.
+    if (isAdminRoles(sess.roles)) return reply.code(403).send({ message: 'Admin sign-ins are not linked to a device. This one stays a single browser and ends after a short time.' });
     // The ticket must be for the person who is signed in here.
     if (t.sub !== sess.sub) {
       await audit('device.refused', sess.sub);
@@ -914,7 +921,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
 
   const csrfOk = (s: { csrf: string }, given: unknown): boolean => typeof given === 'string' && safeEqual(given, s.csrf);
   registerSend(app, { identity: ctx.identity, ledger: ctx.ledger, valkey: ctx.valkey }, { session, csrfOk, audit });
-  registerHelp(app, { identity: ctx.identity, valkey: ctx.valkey, ...(ctx.store ? { store: ctx.store } : {}), ...(ctx.envName ? { envName: ctx.envName } : {}) }, { session, csrfOk, audit });
+  registerHelp(app, { identity: ctx.identity, valkey: ctx.valkey, ...(ctx.store ? { store: ctx.store } : {}), ...(ctx.envName ? { envName: ctx.envName } : {}), ...(ctx.uploadGate ? { gate: ctx.uploadGate } : {}) }, { session, csrfOk, audit });
   registerSecurity(app, { identity: ctx.identity, valkey: ctx.valkey, mfaKey: ctx.mfaKey }, { session, csrfOk, audit, revokeSessions, addrKey });
 
   app.post<{ Body: { csrf?: string; displayName?: string; bio?: string; github?: string } }>('/account/edit', async (req, reply) => {

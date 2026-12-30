@@ -94,6 +94,22 @@ export function createProvider(o: ProviderOptions): Provider {
     1,
   );
 
+  // An ADMIN's single sign-on is tied to the admin's portal sign-in: after it has ended (signed out, idle, 8 hours) or when it is older than the admin cap,
+  // an app asking for a login sends the admin through the sign-in again, second step included. No silent login from an old provider session.
+  const adminAbs = (o.sessions ?? DEFAULT_SESSIONS).adminAbsoluteHours * 3600;
+  staffPolicy.get('login')!.checks.add(
+    new interactionPolicy.Check('admin_sign_in_ended', 'An admin needs the portal sign-in that is still running', async (ctx: { oidc: { session?: { accountId?: string; past: (s: number) => boolean }; result?: { login?: unknown } } }) => {
+      const s = ctx.oidc.session;
+      if (!s?.accountId || ctx.oidc.result?.login) return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+      const acct = await loadUser(o.identity, s.accountId);
+      if (!acct?.roles.includes('admin')) return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+      if (s.past(adminAbs)) return interactionPolicy.Check.REQUEST_PROMPT;
+      for (const id of await o.valkey.smembers(`portal:user:${s.accountId}`)) if (await o.valkey.exists(`portal:session:${id}`)) return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+      return interactionPolicy.Check.REQUEST_PROMPT;
+    }) as never,
+    2,
+  );
+
   const provider = new Provider(o.issuer, {
     adapter: valkeyAdapter(o.valkey) as never,
     clients,
@@ -140,7 +156,8 @@ export function createProvider(o: ProviderOptions): Provider {
       //. The role is read by findAccount, which runs before any refresh token is issued, and is left on the request.
       RefreshToken: (ctx: unknown, token: { iiat?: number }) => {
         if (!(ctx as { crisperStaff?: boolean } | undefined)?.crisperStaff) return 90 * DAY;
-        const left = staffAbs - (Math.floor(Date.now() / 1000) - (token.iiat ?? Math.floor(Date.now() / 1000)));
+        const cap = (ctx as { crisperAdmin?: boolean } | undefined)?.crisperAdmin ? adminAbs : staffAbs; // an admin's family ends with the admin's sign-in cap
+        const left = cap - (Math.floor(Date.now() / 1000) - (token.iiat ?? Math.floor(Date.now() / 1000)));
         return Math.max(1, Math.min(90 * DAY, left));
       },
       Session: 7 * DAY,
@@ -194,7 +211,7 @@ export function createProvider(o: ProviderOptions): Provider {
       const acct = await loadUser(o.identity, id);
       if (!acct) return undefined;
       // Left on the request for the refresh-token lifetime above (the token endpoint always calls findAccount before it issues a token).
-      if (ctx && typeof ctx === 'object') (ctx as { crisperStaff?: boolean }).crisperStaff = acct.roles.some((r) => r === 'moderator' || r === 'admin');
+      if (ctx && typeof ctx === 'object') { (ctx as { crisperStaff?: boolean; crisperAdmin?: boolean }).crisperStaff = acct.roles.some((r) => r === 'moderator' || r === 'admin'); (ctx as { crisperAdmin?: boolean }).crisperAdmin = acct.roles.includes('admin'); }
       return {
         accountId: id,
         claims: async () => ({ sub: id, name: acct.name, email: acct.email, email_verified: true, roles: acct.roles }),

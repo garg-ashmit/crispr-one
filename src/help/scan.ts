@@ -1,40 +1,54 @@
 import net from 'node:net';
+import { Readable } from 'node:stream';
 import type { Pool } from 'pg';
 import type { ObjectStore } from '../storage/store.js';
 
 // Virus scan of help files with ClamAV (the clamd INSTREAM protocol). A file is "waiting" until the scan says ok; nobody can open it before. When no scanner
 // can be reached the files simply wait (the text of the request has already arrived) and are tried again on the next round.
 
-export interface Scanner { scan(data: Buffer): Promise<'ok' | 'infected'> }
+export interface Scanner { scan(data: Buffer | AsyncIterable<Buffer>): Promise<'ok' | 'infected'> }
 export class ScannerDown extends Error {}
 
 /** A scanner on a TCP address (clamd). Throws ScannerDown when it cannot be reached or answers something unexpected. */
 export class Clamd implements Scanner {
   constructor(private readonly host: string, private readonly port: number, private readonly timeoutMs = 60_000) {}
-  scan(data: Buffer): Promise<'ok' | 'infected'> {
+  /** The file is sent as it is read (a stream), in pieces of 64 KB, waiting when the scanner is slower: never the whole file in memory. */
+  scan(data: Buffer | AsyncIterable<Buffer>): Promise<'ok' | 'infected'> {
     return new Promise((resolve, reject) => {
       const s = net.connect({ host: this.host, port: this.port });
       let out = '';
-      const fail = (m: string) => { s.destroy(); reject(new ScannerDown(m)); };
+      let settled = false;
+      const fail = (m: string) => { if (settled) return; settled = true; s.destroy(); reject(new ScannerDown(m)); };
       s.setTimeout(this.timeoutMs, () => fail('timeout'));
       s.on('error', (e) => fail(e.message));
       s.on('data', (d) => (out += d.toString('utf8')));
       s.on('end', () => {
+        if (settled) return;
         const a = out.replace(/\0/g, '').trim();
-        if (/\bOK$/.test(a)) resolve('ok');
-        else if (/FOUND$/.test(a)) resolve('infected');
-        else reject(new ScannerDown(`unexpected answer: ${a.slice(0, 60)}`));
+        if (/\bOK$/.test(a)) { settled = true; resolve('ok'); }
+        else if (/FOUND$/.test(a)) { settled = true; resolve('infected'); }
+        else fail(`unexpected answer: ${a.slice(0, 60)}`);
       });
+      const write = (b: Buffer): Promise<void> => new Promise((ok) => { if (s.write(b)) ok(); else s.once('drain', () => ok()); });
       s.on('connect', () => {
-        s.write('zINSTREAM\0');
-        for (let i = 0; i < data.length; i += 64 * 1024) {
-          const chunk = data.subarray(i, i + 64 * 1024);
-          const len = Buffer.alloc(4);
-          len.writeUInt32BE(chunk.length);
-          s.write(len);
-          s.write(chunk);
-        }
-        s.write(Buffer.alloc(4)); // length 0: the end
+        void (async () => {
+          try {
+            await write(Buffer.from('zINSTREAM\0'));
+            const source: AsyncIterable<Buffer> = Buffer.isBuffer(data) ? Readable.from([data]) : data;
+            for await (const big of source) {
+              for (let i = 0; i < big.length; i += 64 * 1024) {
+                const chunk = big.subarray(i, i + 64 * 1024);
+                const len = Buffer.alloc(4);
+                len.writeUInt32BE(chunk.length);
+                await write(len);
+                await write(chunk);
+              }
+            }
+            await write(Buffer.alloc(4)); // length 0: the end
+          } catch (e) {
+            fail((e as Error).message);
+          }
+        })();
       });
     });
   }
@@ -71,7 +85,7 @@ export async function scanWaiting(identity: Pool, store: ObjectStore, scanner: S
   const { rows } = await identity.query<{ id: string; object_key: string }>(`SELECT id, object_key FROM help_files WHERE state = 'waiting' ORDER BY created_at LIMIT $1`, [limit]);
   let decided = 0;
   for (const f of rows) {
-    const obj = await store.get(f.object_key);
+    const obj = await store.getStream(f.object_key);
     if (!obj) {
       await identity.query(`UPDATE help_files SET state = 'refused', scanned_at = now() WHERE id = $1 AND state = 'waiting'`, [f.id]);
       decided++;
@@ -79,7 +93,7 @@ export async function scanWaiting(identity: Pool, store: ObjectStore, scanner: S
     }
     let verdict: 'ok' | 'infected';
     try {
-      verdict = await scanner.scan(obj.body);
+      verdict = await scanner.scan(obj.stream);
     } catch (e) {
       if (e instanceof ScannerDown) return decided; // no scanner: they wait
       throw e;

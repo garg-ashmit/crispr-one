@@ -736,6 +736,11 @@ describe('session settings and the staff caps', () => {
     expect(() => parseSessionPolicy({ STAFF_IDLE_HOURS: '100', STAFF_ABSOLUTE_DAYS: '2' })).toThrow(/cannot be longer/);
     expect(lifetimesOf(DEFAULT_SESSIONS, true)).toEqual({ idle: 24 * 3600, abs: 7 * DAYS });
     expect(lifetimesOf(DEFAULT_SESSIONS, false)).toEqual({ idle: 30 * DAYS, abs: 90 * DAYS });
+    expect(lifetimesOf(DEFAULT_SESSIONS, true, true)).toEqual({ idle: 30 * 60, abs: 8 * 3600 }); // admins: 30 minutes idle, 8 hours fixed
+    expect(maxSessionsOf(DEFAULT_SESSIONS, true, true)).toBe(1);
+    expect(parseSessionPolicy({ ADMIN_IDLE_MINUTES: '10', ADMIN_ABSOLUTE_HOURS: '4', ADMIN_MAX_BROWSERS: '2' })).toMatchObject({ adminIdleMinutes: 10, adminAbsoluteHours: 4, adminMaxBrowsers: 2 });
+    expect(() => parseSessionPolicy({ ADMIN_IDLE_MINUTES: '600' })).toThrow(/ADMIN_IDLE_MINUTES/);
+    expect(() => parseSessionPolicy({ ADMIN_IDLE_MINUTES: '120', ADMIN_ABSOLUTE_HOURS: '1' })).toThrow(/ADMIN_IDLE_MINUTES/);
     expect(maxSessionsOf(DEFAULT_SESSIONS, true)).toBe(4);
     expect(maxSessionsOf(DEFAULT_SESSIONS, false)).toBe(4);
   });

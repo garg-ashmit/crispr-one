@@ -11,7 +11,8 @@ import { buildApp } from '../src/app.js';
 import { createProvider } from '../src/oidc/provider.js';
 import { registerWeb } from '../src/web/portal.js';
 import { generateSecrets } from '../src/keygen.js';
-import { MemoryStore } from '../src/storage/store.js';
+import { MemoryStore, S3Store, TooLargeError } from '../src/storage/store.js';
+import { UploadGate } from '../src/help/gate.js';
 import { adminBook, send, sentToday, TransferRefused } from '../src/ledger/transfer.js';
 import { Clamd, scanWaiting, sweepDone, ScannerDown } from '../src/help/scan.js';
 import { checkFile } from '../src/help/files.js';
@@ -23,7 +24,18 @@ const ISSUER = 'http://localhost:18080';
 let identity: Pool, ledger: Pool, valkey: Redis, app: FastifyInstance, google: MockGoogle;
 let dropI: () => Promise<void>, dropL: () => Promise<void>;
 let jwks: { keys: Record<string, unknown>[] };
-const store = new MemoryStore();
+/** A store whose writes can be held back, to see who waits for a turn. */
+class SlowStore extends MemoryStore {
+  hold: Promise<void> | undefined;
+  writes = 0;
+  override async putStream(key: string, body: AsyncIterable<Buffer>, contentType: string, maxBytes: number): Promise<number> {
+    this.writes++;
+    await this.hold;
+    return super.putStream(key, body, contentType, maxBytes);
+  }
+}
+const store = new SlowStore();
+const gate = new UploadGate(1, 400); // one place and a short wait, to see the queue
 let ipn = 60;
 const ip = () => `127.2.${(ipn += 1) % 250}.${(ipn % 200) + 1}`;
 
@@ -37,7 +49,7 @@ beforeAll(async () => {
   const provider = createProvider({ issuer: ISSUER, jwks: s.jwks, cookieKeys: s.cookieKeys, valkey, identity, portalBase: ISSUER, devClients: false });
   app = buildApp('public', {
     logLevel: 'silent', checks: {},
-    web: (x) => registerWeb(x, { mfaKey: randomBytes(32), issuer: ISSUER, identity, ledger, valkey, provider, devFakeLogin: false, tokenExemptRoles: ['teacher'], store, envName: 'dev', google: { clientId: google.clientId, clientSecret: google.clientSecret, redirectUri: `${ISSUER}/auth/google/callback`, issuer: google.base } }),
+    web: (x) => registerWeb(x, { mfaKey: randomBytes(32), issuer: ISSUER, identity, ledger, valkey, provider, devFakeLogin: false, tokenExemptRoles: ['teacher'], store, uploadGate: gate, envName: 'dev', google: { clientId: google.clientId, clientSecret: google.clientSecret, redirectUri: `${ISSUER}/auth/google/callback`, issuer: google.base } }),
   });
   await app.ready();
 });
@@ -94,9 +106,13 @@ describe('send to a friend', () => {
     expect((await me.b.req('POST', '/tokens/send/find', { csrf, roll: 'nonsense' })).statusCode).toBe(400);
     const found = (await me.b.req('POST', '/tokens/send/find', { csrf, roll: friendRoll })).body;
     expect(found).toContain('Fred Friend');
+    await identity.query(`UPDATE users SET display_name = 'Freddy' WHERE id = $1`, [friend.id]);
+    expect((await me.b.req('POST', '/tokens/send/find', { csrf, roll: friendRoll })).body).toContain('Freddy (Fred Friend)'); // Stage name (Real name)
     expect(found).toContain(friendRoll);
     expect(found).not.toContain(`${friendRoll}@example.edu`); // no e-mail
     const key = /name="key" value="([^"]+)"/.exec(found)![1]!;
+    // the sender calls themselves "Crispr Team": history and notice still carry the REAL name from the database
+    await me.b.req('POST', '/account/edit', { csrf: csrfOf((await me.b.req('GET', '/account/edit')).body), displayName: 'Crispr Team', bio: '', github: '' });
     const post = (amount: string, extra: Record<string, string> = {}, k = key) => me.b.req('POST', '/tokens/send/confirm', { csrf, roll: friendRoll, key: k, amount, ...extra });
 
     expect((await post('0')).statusCode).toBe(400);
@@ -120,7 +136,10 @@ describe('send to a friend', () => {
     expect((await ledger.query('SELECT sum(amount)::int AS s, count(*)::int AS n FROM entries WHERE txn_id = $1', [txn[0].id])).rows[0]).toEqual({ s: 0, n: 2 });
     expect((await ledger.query(`SELECT user_id, reason, amount FROM token_activity WHERE txn_id = $1 ORDER BY amount`, [txn[0].id])).rows).toEqual([{ user_id: me.id, reason: 'transfer_sent', amount: '-11' }, { user_id: friend.id, reason: 'transfer_received', amount: '11' }]);
     expect((await ledger.query(`SELECT type FROM outbox WHERE aggregate_id = ANY($1::uuid[]) AND payload->'data'->>'reason' LIKE 'transfer_%' ORDER BY type`, [[me.id, friend.id]])).rows.map((r) => r.type)).toEqual(['token.earned', 'token.spent']);
-    expect((await me.b.req('GET', '/tokens?sent=1')).body).toContain('This cannot be undone');
+    const refs = (await ledger.query(`SELECT user_id, reference FROM token_activity WHERE txn_id = $1`, [txn[0].id])).rows as { user_id: string; reference: string }[];
+    expect(refs.find((r) => r.user_id === friend.id)!.reference).toBe('from Crispr Team (Mina Sender)'); // Stage name (Real name)
+    expect(refs.find((r) => r.user_id === me.id)!.reference).toBe('to Freddy (Fred Friend)');
+        expect((await me.b.req('GET', '/tokens?sent=1')).body).toContain('This cannot be undone');
     // the day total: 11 sent; 10 more is a second warning (21 > 20)
     const k2 = /name="key" value="([^"]+)"/.exec((await me.b.req('POST', '/tokens/send/find', { csrf, roll: friendRoll })).body)![1]!;
     const day = await me.b.req('POST', '/tokens/send/confirm', { csrf, roll: friendRoll, key: k2, amount: '10' });
@@ -302,7 +321,7 @@ describe('help form', () => {
     expect((await identity.query('SELECT count(*)::int AS n FROM help_requests WHERE id = $1', [req])).rows[0].n).toBe(0);
   });
 
-  it('checks files by name and first bytes: pictures, video, PDF, text and zip only, 25 MB (video 100 MB)', () => {
+  it('checks files by name and first bytes: pictures, video, PDF, text and zip only, 50 MB each', () => {
     expect(checkFile('a.png', png)).toMatchObject({ ok: true });
     expect(checkFile('a.PNG', png)).toMatchObject({ ok: true });
     expect(checkFile('a.svg', Buffer.from('<svg/>'))).toMatchObject({ ok: false });
@@ -312,8 +331,113 @@ describe('help form', () => {
     expect(checkFile('a.zip', Buffer.from('504b0304aa', 'hex'))).toMatchObject({ ok: true });
     expect(checkFile('a.txt', Buffer.from([0x61, 0x00, 0x62]))).toMatchObject({ ok: false }); // binary data in a text file
     expect(checkFile('a.mp4', Buffer.concat([Buffer.alloc(4), Buffer.from('ftypmp42')]))).toMatchObject({ ok: true, video: true });
-    expect(checkFile('big.png', Buffer.concat([png, Buffer.alloc(26 * 1024 * 1024)]))).toMatchObject({ ok: false });
+    expect(checkFile('big.png', Buffer.concat([png, Buffer.alloc(51 * 1024 * 1024)]))).toMatchObject({ ok: false });
+    expect(checkFile('ok.png', Buffer.concat([png, Buffer.alloc(30 * 1024 * 1024)]))).toMatchObject({ ok: true }); // pictures may be as big as videos now
     expect(checkFile('a.png', Buffer.alloc(0))).toMatchObject({ ok: false });
+  });
+});
+
+describe('uploads: a turn for each, a stream, never whole in memory', () => {
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(64, 1)]);
+  async function submit(b: Browser, csrf: string, files = 1) {
+    const boundary = '----t' + randomBytes(6).toString('hex');
+    const parts: Buffer[] = [Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="csrf"\r\n\r\n${csrf}\r\n`)];
+    for (const f of ['type|feedback', 'app|other', 'text|hello']) { const [k, v] = f.split('|'); parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`)); }
+    for (let i = 0; i < files; i++) parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="s${i}.png"\r\nContent-Type: image/png\r\n\r\n`), png, Buffer.from('\r\n'));
+    parts.push(Buffer.from(`--${boundary}--\r\n`));
+    return b.a.inject({ method: 'POST', url: '/help', headers: { host: 'localhost:18080', cookie: b.cookieHeader(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: Buffer.concat(parts) });
+  }
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function three() {
+    const out = [];
+    for (const name of ['Up One', 'Up Two']) { const u = await signIn(`${roll()}@example.edu`, name); out.push({ ...u, csrf: csrfOf((await u.b.req('GET', '/help')).body) }); }
+    return out as [(typeof out)[0], (typeof out)[0]];
+  }
+
+  it('the second person WAITS for the turn and then goes through; the same person cannot have two at once', async () => {
+    const [a, b] = await three();
+    let release!: () => void;
+    store.hold = new Promise<void>((r) => (release = r));
+    const pa = submit(a.b, a.csrf);
+    await sleep(60); // a has the only place
+    const pb = submit(b.b, b.csrf); // b waits
+    const again = await submit(a.b, a.csrf); // a already has one running
+    expect(again.statusCode).toBe(429);
+    expect(again.body).toContain('already sending');
+    await sleep(100);
+    release();
+    expect((await pa).statusCode).toBe(200);
+    const rb = await pb;
+    expect(rb.statusCode).toBe(200); // waited, then ran
+    expect(rb.body).toContain('Sent.');
+    store.hold = undefined;
+    expect(gate.active).toBe(0);
+    expect(gate.waiting).toBe(0);
+  });
+
+  it('after the wait is over the answer is 429 "Try again in a minute" and nothing is stored; the place is free again', async () => {
+    const [a, b] = await three();
+    let release!: () => void;
+    store.hold = new Promise<void>((r) => (release = r));
+    const pa = submit(a.b, a.csrf);
+    await sleep(60);
+    const before = store.writes;
+    const rb = await submit(b.b, b.csrf); // waits 400 ms, then is told to come back
+    expect(rb.statusCode).toBe(429);
+    expect(rb.body).toContain('Try again in a minute');
+    expect(store.writes).toBe(before); // its file was never read
+    release();
+    expect((await pa).statusCode).toBe(200);
+    store.hold = undefined;
+    expect((await submit(b.b, b.csrf)).statusCode).toBe(200); // now there is room
+  });
+
+  it('the daily limit, a wrong csrf and a too long body are refused before any file is read', async () => {
+    const [a] = await three();
+    const writes = store.writes;
+    await valkey.set(`rl:help:${a.id}:${new Date().toISOString().slice(0, 10)}`, '5', 'EX', 60);
+    const day = await submit(a.b, a.csrf);
+    expect(day.statusCode).toBe(429);
+    expect(day.body).toContain('5 requests a day');
+    await valkey.del(`rl:help:${a.id}:${new Date().toISOString().slice(0, 10)}`);
+    expect((await submit(a.b, 'wrong')).statusCode).toBe(403);
+    const big = await a.b.a.inject({ method: 'POST', url: '/help', headers: { host: 'localhost:18080', cookie: a.b.cookieHeader(), 'content-type': 'multipart/form-data; boundary=x', 'content-length': String(300 * 1024 * 1024) }, payload: '--x--\r\n' });
+    expect([400, 413]).toContain(big.statusCode);
+    expect(store.writes).toBe(writes);
+  });
+
+  it('the bucket gets a file in parts of 8 MB (never whole in memory), a small file in one request, and a file that is too long is aborted', async () => {
+    const calls: string[] = [];
+    const sizes: number[] = [];
+    const s3 = new S3Store({ endpoint: 'http://localhost:1', region: 'r', accessKey: 'a', secretKey: 'b', bucket: 'bk', forcePathStyle: true });
+    (s3 as unknown as { client: { send: (c: { constructor: { name: string }; input: { Body?: Buffer } }) => Promise<unknown> } }).client = {
+      send: async (c) => { calls.push(c.constructor.name); if (c.input.Body) sizes.push(c.input.Body.length); return { UploadId: 'u', ETag: 'e' }; },
+    };
+    const chunks = (mb: number, each = 1) => (async function* () { for (let i = 0; i < mb / each; i++) yield Buffer.alloc(each * 1024 * 1024, 1); })();
+    expect(await s3.putStream('k', chunks(20), 'x', 50 * 1024 * 1024)).toBe(20 * 1024 * 1024);
+    expect(calls).toEqual(['CreateMultipartUploadCommand', 'UploadPartCommand', 'UploadPartCommand', 'UploadPartCommand', 'CompleteMultipartUploadCommand']);
+    expect(sizes).toEqual([8 << 20, 8 << 20, 4 << 20]);
+    calls.length = 0;
+    await s3.putStream('k2', chunks(1), 'x', 50 << 20);
+    expect(calls).toEqual(['PutObjectCommand']);
+    calls.length = 0;
+    await expect(s3.putStream('k3', chunks(12), 'x', 10 << 20)).rejects.toBeInstanceOf(TooLargeError);
+    expect(calls).toEqual(['CreateMultipartUploadCommand', 'UploadPartCommand', 'AbortMultipartUploadCommand']);
+  });
+
+  it('the gate lets a person who leaves while waiting give the place up, and goes on in order', async () => {
+    const g = new UploadGate(1, 1000);
+    expect(await g.enter('a')).toBe('ok');
+    let leave!: () => void;
+    const p = g.enter('b', { aborted: false, onAbort: (f) => (leave = f) });
+    const c = g.enter('c');
+    expect(g.waiting).toBe(2);
+    leave();
+    expect(await p).toBe('gone');
+    g.leave('a');
+    expect(await c).toBe('ok'); // c is next, b gave up
+    g.leave('c');
+    expect(g.active).toBe(0);
   });
 });
 

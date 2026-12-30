@@ -96,6 +96,18 @@ describe("the portal's role (crisper_identity_app)", () => {
     await denied(asApp, 'SELECT * FROM inbox_events');
     await denied(asApp, `INSERT INTO inbox_events (event_id, type) VALUES ($1, 'x')`, [randomUUID()]);
   });
+  it('the portal role can never make an administrator (insert or update); the operator (another role) still can; moderators and students are fine', async () => {
+    const u = (await pool.query(`INSERT INTO users (display_name, email) VALUES ('G','guard@example.edu') RETURNING id`)).rows[0].id as string;
+    await denied(asApp, `UPDATE users SET roles = '{student,admin}' WHERE id = $1`, [u]);
+    await denied(asApp, `UPDATE users SET roles = '{admin}' WHERE id = $1`, [u]);
+    await denied(asApp, `INSERT INTO users (display_name, email, roles) VALUES ('H','guard2@example.edu','{admin}')`);
+    await asApp.query(`UPDATE users SET roles = '{moderator}' WHERE id = $1`, [u]); // the staff API promotes to moderator
+    await asApp.query(`UPDATE users SET roles = '{student}', display_name = 'G2' WHERE id = $1`, [u]);
+    await pool.query(`UPDATE users SET roles = '{admin}' WHERE id = $1`, [u]); // role.sh: not the app's role
+    expect((await pool.query('SELECT roles FROM users WHERE id = $1', [u])).rows[0].roles).toEqual(['admin']);
+    await asApp.query(`UPDATE users SET display_name = 'G3' WHERE id = $1`, [u]); // an admin's other columns can still change
+    await asApp.query(`UPDATE users SET roles = '{student}' WHERE id = $1`, [u]); // and an admin can be demoted by the app
+  });
   it('account deletion by the portal role still removes the notices (the foreign key cascades)', async () => {
     const u = (await pool.query(`INSERT INTO users (display_name, email) VALUES ('D','d@example.edu') RETURNING id`)).rows[0].id as string;
     await pool.query(`INSERT INTO notices (user_id, kind, title, body, source_event_id) VALUES ($1,'welcome','t','b',$2)`, [u, randomUUID()]);

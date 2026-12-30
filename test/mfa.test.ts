@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { Redis } from 'ioredis';
 import * as OTPAuth from 'otpauth';
@@ -374,6 +374,7 @@ describe('signing in with the second factor', () => {
     const first = await googleFirst(e);
     const { secret } = await enrol(first);
     await identity.query(`UPDATE mfa_credentials SET last_step = NULL`);
+    await valkey.del(`portal:session:${first.b.jar.get(SESSION)!.value}`); // an admin has ONE place: the first browser is signed out
     const f = await googleFirst(e);
     expect(f.end.body).toContain('Second step');
     expect(await signedIn(f.b)).toBe(false);
@@ -510,5 +511,73 @@ describe('the parked sign-in cookie', () => {
     const cookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.startsWith('crisper_mfa='));
     expect(cookie, 'the parked-sign-in cookie is set').toBeTruthy();
     expect(cookie).toMatch(/SameSite=Lax/i);
+  });
+});
+
+describe('admin sign-ins: shorter, one browser, a cookie without a lifetime, and no single sign-on after the sign-in has ended', () => {
+  const sso = async (b: Browser) => {
+    const verifier = randomBytes(32).toString('base64url');
+    const q = new URLSearchParams({ client_id: 'dev-client', response_type: 'code', scope: 'openid profile email roles', redirect_uri: 'http://localhost:3000/callback', state: 's', nonce: 'n', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256' });
+    const r = await b.follow(await b.req('GET', `/oidc/auth?${q}`), 'http://localhost:3000/callback');
+    return r.location ? 'silent' : 'asked';
+  };
+  async function signedInAs(roles: string) {
+    const e = email();
+    const id = await mkUser(e, roles);
+    const f = await passwordFirst(e);
+    const { secret } = await enrol(f);
+    await identity.query('UPDATE mfa_credentials SET last_step = NULL WHERE user_id = $1', [id]);
+    return { e, id, f, secret, sid: f.b.jar.get(SESSION)!.value };
+  }
+
+  it('30 minutes idle, 8 hours fixed, one browser, and the cookie has no Max-Age; a moderator keeps the staff values', async () => {
+    const a = await signedInAs('{admin}');
+    const ttl = await valkey.ttl(`portal:session:${a.sid}`);
+    expect(ttl).toBeGreaterThan(29 * 60);
+    expect(ttl).toBeLessThanOrEqual(30 * 60);
+    expect(a.f.b.jar.get(SESSION)!.maxAge).toBeUndefined(); // gone when the browser closes
+    const m = await signedInAs('{moderator}');
+    expect(m.f.b.jar.get(SESSION)!.maxAge).toBeDefined();
+    expect(await valkey.ttl(`portal:session:${m.sid}`)).toBeGreaterThan(23 * 3600);
+    // 8 hours fixed: an older sign-in is refused even if it is active
+    const raw = JSON.parse((await valkey.get(`portal:session:${a.sid}`))!);
+    await valkey.set(`portal:session:${a.sid}`, JSON.stringify({ ...raw, createdAt: Date.now() - 8 * 3600 * 1000 - 1000 }), 'KEEPTTL');
+    expect((await a.f.b.follow(await a.f.b.req('GET', '/'))).res.body).toContain('Use your college account');
+  });
+
+  it('the code is asked at EVERY admin sign-in; a second browser meets the list (one place) and a device link is refused', async () => {
+    const a = await signedInAs('{admin}');
+    const second = await passwordFirst(a.e);
+    expect(second.end.body).toContain('Second step'); // not signed in without the code
+    const ok = await second.b.follow(await postCode(second.b, second.uid, codeFor(a.secret)));
+    expect(ok.res.body).toContain('1 places already'); // the list at the limit of ONE place (moderators have 4)
+    const m = await signedInAs('{moderator}');
+    const mSecond = await passwordFirst(m.e);
+    const mOk = await mSecond.b.follow(await postCode(mSecond.b, mSecond.uid, codeFor(m.secret, 1)));
+    expect(mOk.res.statusCode).toBe(200);
+    expect(mOk.res.body).not.toContain('places already');
+  });
+
+  it('every staff sign-in and every wrong code is in the audit log with the browser and the address', async () => {
+    const a = await signedInAs('{admin}');
+    const row = (await identity.query(`SELECT detail FROM audit_log WHERE action = 'signin.mfa' AND actor = $1 ORDER BY id DESC LIMIT 1`, [a.id])).rows[0];
+    expect(row.detail).toMatchObject({ staff: true });
+    expect(typeof row.detail.ip).toBe('string');
+    const again = await passwordFirst(a.e);
+    await postCode(again.b, again.uid, '000000');
+    const bad = (await identity.query(`SELECT detail, at FROM audit_log WHERE action = 'mfa.failed' AND actor = $1 ORDER BY id DESC LIMIT 1`, [a.id])).rows[0];
+    expect(bad.detail).toHaveProperty('ip');
+    expect(bad.detail).toHaveProperty('ua');
+    expect(bad.at).toBeTruthy();
+  });
+
+  it('single sign-on into another app: an admin needs the portal sign-in that is still running; moderators are not affected', async () => {
+    const a = await signedInAs('{admin}');
+    expect(await sso(a.f.b)).toBe('silent'); // the portal sign-in is live
+    await valkey.del(`portal:session:${a.sid}`); // signed out, idle or over
+    expect(await sso(a.f.b)).toBe('asked');
+    const m = await signedInAs('{moderator}');
+    await valkey.del(`portal:session:${m.sid}`);
+    expect(await sso(m.f.b)).toBe('silent'); // moderators and students stay as they are
   });
 });

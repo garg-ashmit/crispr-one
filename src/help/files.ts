@@ -2,8 +2,13 @@
 // Content-Type the browser sent. A file is never served as a page: only pictures and videos open inline, everything else downloads, and nothing is HTML or SVG.
 
 export const MAX_FILES = 5;
-export const MAX_BYTES = 25 * 1024 * 1024;
-export const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+export const MAX_BYTES = 50 * 1024 * 1024; // every kind, pictures and PDF too
+/** The whole request: five files and the small fields. The reverse proxy allows the same (260m). */
+export const MAX_BODY = MAX_FILES * MAX_BYTES + 10 * 1024 * 1024;
+/** How many uploads are read at the same time (the container has little memory), and how long one waits for its turn. */
+export const UPLOADS_AT_ONCE = 2;
+export const UPLOAD_WAIT_MS = 120_000;
+export const HEAD_BYTES = 8192;
 
 interface Kind { type: string; inline: boolean; video?: boolean; sniff: (b: Buffer) => boolean }
 const starts = (b: Buffer, hex: string, at = 0): boolean => b.length >= at + hex.length / 2 && b.subarray(at, at + hex.length / 2).toString('hex') === hex;
@@ -37,13 +42,19 @@ export function cleanFileName(name: string): string {
 
 export type FileCheck = { ok: true; type: string; video: boolean } | { ok: false; why: string };
 
-export function checkFile(name: string, data: Buffer): FileCheck {
+/** Name and first bytes (at most HEAD_BYTES of the file): the kind and its signature. The size is limited by the stream, not here. */
+export function checkHead(name: string, head: Buffer): FileCheck {
   const kind = KINDS[extOf(name)];
   if (!kind) return { ok: false, why: `${cleanFileName(name)}: this kind of file is not accepted. Use a picture, video, PDF, text file or zip.` };
-  if (data.length === 0) return { ok: false, why: `${cleanFileName(name)} is empty.` };
-  if (data.length > (kind.video ? MAX_VIDEO_BYTES : MAX_BYTES)) return { ok: false, why: `${cleanFileName(name)} is too large (${kind.video ? '100' : '25'} MB at most).` };
-  if (!kind.sniff(data)) return { ok: false, why: `${cleanFileName(name)} does not look like a ${extOf(name).toUpperCase()} file.` };
+  if (head.length === 0) return { ok: false, why: `${cleanFileName(name)} is empty.` };
+  if (!kind.sniff(head)) return { ok: false, why: `${cleanFileName(name)} does not look like a ${extOf(name).toUpperCase()} file.` };
   return { ok: true, type: kind.type, video: !!kind.video };
+}
+
+/** The whole file in memory (tests, small data): the same rules plus the size. */
+export function checkFile(name: string, data: Buffer): FileCheck {
+  if (data.length > MAX_BYTES) return { ok: false, why: `${cleanFileName(name)} is too large (50 MB at most).` };
+  return checkHead(name, data.subarray(0, HEAD_BYTES));
 }
 
 /** Headers to serve a checked file with. The type comes from the extension table, never from what was stored from the browser. */

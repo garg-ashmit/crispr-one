@@ -65,10 +65,35 @@ x-app-env: &app-env
   USER_IDLE_DAYS: ${USER_IDLE_DAYS:-}
   USER_ABSOLUTE_DAYS: ${USER_ABSOLUTE_DAYS:-}
   USER_MAX_BROWSERS: ${USER_MAX_BROWSERS:-}
+  # Sign-ins with the role admin: own, tighter values (30 minutes idle, 8 hours fixed, one browser, a cookie that is gone when the browser closes).
+  ADMIN_IDLE_MINUTES: ${ADMIN_IDLE_MINUTES:-}
+  ADMIN_ABSOLUTE_HOURS: ${ADMIN_ABSOLUTE_HOURS:-}
+  ADMIN_MAX_BROWSERS: ${ADMIN_MAX_BROWSERS:-}
   # 1 during the club trial: the sign-in page and the welcome mail say the data will be deleted before the official start. go-live-check fails while it is on.
   TRIAL_MODE: ${TRIAL_MODE:-0}
   # Where people write about their data (an e-mail address), shown on the public privacy page. Unset: the page says to ask the club's administrators.
   PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
+  # Pages and links (all optional; an app without an address has no tile, except Vanika which then says "Coming soon"). https only.
+  CONTENT_PORTAL_URL: ${CONTENT_PORTAL_URL:-}
+  RENTAL_URL: ${RENTAL_URL:-}
+  CAMPUS_DROP_URL: ${CAMPUS_DROP_URL:-}
+  TECHPULSE_URL: ${TECHPULSE_URL:-}
+  CAMPUS_GIT_URL: ${CAMPUS_GIT_URL:-}
+  AUTHBAHN_WEB_URL: ${AUTHBAHN_WEB_URL:-}
+  MODERATOR_PORTAL_URL: ${MODERATOR_PORTAL_URL:-}
+  VANIKA_URL: ${VANIKA_URL:-}
+  AUTHBAHN_INSTALL_URL: ${AUTHBAHN_INSTALL_URL:-}
+  # AuthBahn's public key (PEM; write line breaks as \n) that checks the device-link ticket. Unset: device linking is off.
+  AUTHBAHN_DEVICE_PUBLIC_KEY: ${AUTHBAHN_DEVICE_PUBLIC_KEY:-}
+  # Footer and Documentation page: who made it, the public repository, the contact address, a short description of the server.
+  CREATED_BY: ${CREATED_BY:-}
+  REPO_URL: ${REPO_URL:-}
+  SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+  SERVER_SYSTEM: ${SERVER_SYSTEM:-}
+  # The other apps' data that "Download my data" points to (names and links), and the virus scanner for Help attachments (clamd; unset = files wait).
+  DATA_EXPORT_APPS: ${DATA_EXPORT_APPS:-}
+  CLAMAV_HOST: ${CLAMAV_HOST:-}
+  CLAMAV_PORT: ${CLAMAV_PORT:-}
 
 services:
   db:

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
-import { hit } from '../auth/limits.js';
+import { count, hit } from '../auth/limits.js';
 import type { Redis } from 'ioredis';
-import { HELP_APPS, checkFile, cleanFileName, DAILY_HELP_LIMIT, HELP_TYPES, MAX_BYTES, MAX_FILES, MAX_VIDEO_BYTES } from '../help/files.js';
-import type { ObjectStore } from '../storage/store.js';
+import { HELP_APPS, checkHead, cleanFileName, DAILY_HELP_LIMIT, HEAD_BYTES, HELP_TYPES, MAX_BODY, MAX_BYTES, MAX_FILES, UPLOADS_AT_ONCE, UPLOAD_WAIT_MS } from '../help/files.js';
+import { UploadGate } from '../help/gate.js';
+import { TooLargeError, type ObjectStore } from '../storage/store.js';
 import { scannerUp } from '../help/scan.js';
 import { errorPage, helpPage, type Viewer } from './pages.js';
 
@@ -17,7 +18,7 @@ export interface HelpHelpers {
   csrfOk: (s: { csrf: string }, given: unknown) => boolean;
   audit: (action: string, actor: string | null) => Promise<unknown>;
 }
-export interface HelpCtx { identity: Pool; valkey: Redis; store?: ObjectStore; envName?: string }
+export interface HelpCtx { identity: Pool; valkey: Redis; store?: ObjectStore; envName?: string; /** Tests may use a gate with other numbers. */ gate?: UploadGate }
 
 const TOKEN = new Set(['tokens', 'machine', 'hosting']);
 const whole = (v: unknown, min: number, max: number): number | null => {
@@ -28,6 +29,7 @@ const whole = (v: unknown, min: number, max: number): number | null => {
 };
 
 export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers): void {
+  const gate = ctx.gate ?? new UploadGate(UPLOADS_AT_ONCE, UPLOAD_WAIT_MS);
   const today = async (userId: string): Promise<number> =>
     Number((await ctx.identity.query<{ n: string }>(`SELECT count(*) AS n FROM help_requests WHERE user_id = $1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, [userId])).rows[0]!.n);
 
@@ -50,50 +52,101 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
     return reply.type('text/html').send(await show(s));
   });
 
-  // Up to 5 files of up to 100 MB: this route (only) takes a large body. The reverse proxy must allow the same size on /help.
-  app.post('/help', { bodyLimit: MAX_FILES * MAX_VIDEO_BYTES + 1024 * 1024 }, async (req, reply) => {
+  // Up to 5 files of up to 50 MB: this route (only) takes a large body, and reads it as a stream: each file goes to the bucket while it arrives, so a file
+  // is never whole in memory. Order of work: the person, the daily limit and the size of the body are looked at BEFORE a byte of the body is read; then the
+  // turn (two uploads at a time, one per person; others wait up to two minutes); the form field csrf must come before the first file.
+  // The reverse proxy must allow the same body on /help (260m) and wait long enough (proxy_read_timeout).
+  type Form = { type?: string; app?: string; text?: string; adminsOnly?: boolean };
+  app.post('/help', { bodyLimit: MAX_BODY }, async (req, reply) => {
     const s = await h.session(req, reply);
     if (!s) return reply;
-    const fail = async (status: number, message: string, form?: { type?: string; app?: string; text?: string; adminsOnly?: boolean }) =>
-      reply.code(status).type('text/html').send(await show(s, { message, ...(form ? { form } : {}) }));
+    const day = `rl:help:${s.sub}:${new Date().toISOString().slice(0, 10)}`;
+    const fail = async (status: number, message: string, form?: Form) => reply.code(status).type('text/html').send(await show(s, { message, ...(form ? { form } : {}) }));
+    const cl = Number(req.headers['content-length']);
+    if (!Number.isFinite(cl) || cl <= 0) return reply.code(411).type('text/html').send(errorPage('Not accepted', 'The request has no length.'));
+    if (cl > MAX_BODY) return fail(413, 'That is too much at once (5 files, 50 MB each).');
+    if ((await count(ctx.valkey, day)) >= DAILY_HELP_LIMIT) return fail(429, `You can send ${DAILY_HELP_LIMIT} requests a day. Try again tomorrow.`);
+
+    // wait for a turn; leaving the page while waiting gives the place up
+    let aborted = false;
+    const onClose = new Set<() => void>();
+    req.socket.once('close', () => { aborted = true; for (const f of onClose) f(); });
+    const turn = await gate.enter(s.sub, { get aborted() { return aborted; }, onAbort: (f) => { onClose.add(f); } });
+    if (turn === 'busy') return fail(429, 'You are already sending something. Try again in a minute.');
+    if (turn === 'timeout') return fail(429, 'Many people are uploading right now. Try again in a minute.');
+    if (turn === 'gone') return reply;
+    try {
+      return await receive(req, reply, s, day, fail);
+    } finally {
+      gate.leave(s.sub);
+    }
+  });
+
+  async function receive(req: FastifyRequest, reply: FastifyReply, s: Session, day: string, fail: (status: number, message: string, form?: Form) => Promise<FastifyReply>): Promise<FastifyReply> {
     const f: Record<string, string> = {};
     const saved: { id: string; name: string; size: number; type: string; key: string }[] = [];
     const requestId = randomUUID();
+    const form = (): Form => ({ type: f.type, app: f.app, text: f.text, adminsOnly: f.admins_only === '1' });
     const abandon = async () => { if (ctx.store) for (const x of saved) await ctx.store.delete(x.key).catch(() => undefined); };
+    let csrfChecked = false;
     try {
-      for await (const part of req.parts({ limits: { fileSize: MAX_VIDEO_BYTES, files: MAX_FILES + 1, fields: 12, parts: 24 } })) {
+      for await (const part of req.parts({ limits: { fileSize: MAX_BYTES, files: MAX_FILES + 1, fields: 12, parts: 24 } })) {
         if (part.type === 'file') {
-          const data = await part.toBuffer();
-          if (!part.filename && data.length === 0) continue; // an empty file box
-          if (part.fieldname !== 'files') continue;
-          if (saved.length >= MAX_FILES) { await abandon(); return await fail(400, `At most ${MAX_FILES} files.`, { type: f.type, app: f.app, text: f.text, adminsOnly: f.admins_only === '1' }); }
+          if (!csrfChecked) { part.file.resume(); await abandon(); return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.')); }
+          if (part.fieldname !== 'files' || (!part.filename && !ctx.store)) { part.file.resume(); continue; }
+          // the first bytes decide the kind; the rest is passed on without being kept
+          const it = part.file[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+          const first: Buffer[] = [];
+          let have = 0;
+          let ended = false;
+          while (have < HEAD_BYTES && !ended) {
+            const n = await it.next();
+            if (n.done) ended = true;
+            else { first.push(n.value); have += n.value.length; }
+          }
+          const head = Buffer.concat(first);
+          if (!part.filename && head.length === 0) continue; // an empty file box
+          if (saved.length >= MAX_FILES) { part.file.resume(); await abandon(); return await fail(400, `At most ${MAX_FILES} files.`, form()); }
           const name = cleanFileName(part.filename);
-          const c = checkFile(name, data);
-          if (!c.ok) { await abandon(); return await fail(400, c.why, { type: f.type, app: f.app, text: f.text, adminsOnly: f.admins_only === '1' }); }
-          if (data.length > MAX_BYTES && !c.video) { await abandon(); return await fail(400, `${name} is too large.`); }
-          if (!ctx.store) continue; // no storage on this server: the text still goes through
+          const c = checkHead(name, head);
+          if (!c.ok) { part.file.resume(); await abandon(); return await fail(400, c.why, form()); }
+          if (!ctx.store) { part.file.resume(); continue; } // no storage on this server: the text still goes through
           const id = randomUUID();
           const key = `${ctx.envName ?? 'dev'}/help/${requestId}/${id}`;
-          await ctx.store.put(key, data, 'application/octet-stream');
-          saved.push({ id, name, size: data.length, type: c.type, key });
-        } else f[part.fieldname] = String(part.value ?? '');
+          async function* whole(): AsyncGenerator<Buffer> { yield head; if (!ended) for (;;) { const n = await it.next(); if (n.done) return; yield n.value; } }
+          let size: number;
+          try {
+            size = await ctx.store.putStream(key, whole(), 'application/octet-stream', MAX_BYTES);
+          } catch (e) {
+            await ctx.store.delete(key).catch(() => undefined);
+            throw e;
+          }
+          if (part.file.truncated) { await ctx.store.delete(key).catch(() => undefined); await abandon(); return await fail(413, `${name} is too large (50 MB at most).`, form()); }
+          saved.push({ id, name, size, type: c.type, key });
+        } else {
+          f[part.fieldname] = String(part.value ?? '');
+          if (part.fieldname === 'csrf') {
+            if (!h.csrfOk(s, f.csrf)) { await abandon(); return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.')); }
+            csrfChecked = true;
+          }
+        }
       }
     } catch (e) {
       await abandon();
-      if ((e as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') return fail(413, 'A file is too large (25 MB, video 100 MB).');
+      const code = (e as { code?: string }).code;
+      if (e instanceof TooLargeError || code === 'FST_REQ_FILE_TOO_LARGE') return fail(413, 'A file is too large (50 MB at most).');
       return fail(400, 'The upload could not be read. Try again.');
     }
-    const form = { type: f.type, app: f.app, text: f.text, adminsOnly: f.admins_only === '1' };
-    if (!h.csrfOk(s, f.csrf)) { await abandon(); return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.')); }
+    if (!csrfChecked) { await abandon(); return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.')); }
     const text = String(f.text ?? '').replace(/\r\n/g, '\n').trim();
     if (!(f.type! in HELP_TYPES) || !HELP_APPS.some((a) => a.id === String(f.app)) || !text || text.length > 4000) {
       await abandon();
-      return fail(400, !text ? 'Write what happened or what you would like.' : text.length > 4000 ? 'The text can have at most 4000 characters.' : 'Choose what it is about and which app.', form);
+      return fail(400, !text ? 'Write what happened or what you would like.' : text.length > 4000 ? 'The text can have at most 4000 characters.' : 'Choose what it is about and which app.', form());
     }
-    // 5 a day, counted before the work so parallel sends cannot slip past it
-    if (!(await hit(ctx.valkey, `rl:help:${s.sub}:${new Date().toISOString().slice(0, 10)}`, DAILY_HELP_LIMIT, 86400))) {
+    // 5 a day: counted here, once the request is good (nothing runs in parallel for one person: the gate lets one upload per person through)
+    if (!(await hit(ctx.valkey, day, DAILY_HELP_LIMIT, 86400))) {
       await abandon();
-      return fail(429, `You can send ${DAILY_HELP_LIMIT} requests a day. Try again tomorrow.`, form);
+      return fail(429, `You can send ${DAILY_HELP_LIMIT} requests a day. Try again tomorrow.`, form());
     }
     const c = await ctx.identity.connect();
     try {
@@ -110,7 +163,7 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
     }
     await h.audit('help.request', s.sub);
     return reply.type('text/html').send(await show(s, { ok: true, message: saved.length ? 'Sent. Your files are checked for viruses first; the team can open them after that.' : 'Sent. The team will answer here and in your inbox.' }));
-  });
+  }
 
   // Club requests: only club accounts.
   app.post<{ Body: Record<string, string> }>('/help/club', async (req, reply) => {
