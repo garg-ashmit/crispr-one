@@ -1,107 +1,16 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Token activity · Crispr One</title><link rel="stylesheet" href="/assets/app.css"><style>
-
-
-
-/* latin */
-@font-face {
-  font-family: 'Montserrat';
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/assets/montserrat.woff2") format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-
-
-
-/* latin */
-@font-face {
-  font-family: 'Montserrat';
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("/assets/montserrat.woff2") format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-
-
-
-/* latin */
-@font-face {
-  font-family: 'Montserrat';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("/assets/montserrat.woff2") format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-
-
-
-/* latin */
-@font-face {
-  font-family: 'Montserrat';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("/assets/montserrat.woff2") format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-
-
-
-/* latin */
-@font-face {
-  font-family: 'Montserrat';
-  font-style: normal;
-  font-weight: 800;
-  font-display: swap;
-  src: url("/assets/montserrat.woff2") format('woff2');
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-
-
-body{margin:0}
-@keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
-.pg{animation:pageIn 400ms cubic-bezier(.2,.7,.2,1) both}
-@media (prefers-reduced-motion: reduce){.pg{animation-duration:160ms}}
-a{color:#137A69}a:hover{color:#0F5F52}
-
-.shell{min-height:100vh;display:flex;flex-direction:column}
-a[aria-disabled="true"]{pointer-events:none;cursor:default}</style></head><body class="shell">{{{topbar}}}<main class="main"><div class="pg" style="width: 100%; max-width: 1280px; box-sizing: border-box; margin: 0 auto; padding: 48px 40px; display: flex; flex-direction: column; gap: 32px">
-    <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
-      <div style="display: flex; flex-direction: column; gap: 8px">
-        <a href="/" style="color: #137A69; text-decoration: underline; text-underline-offset: 4px; font-size: 14px">← Home</a>
-        <h1 style="margin: 0; font-size: 32px; line-height: 40px; font-weight: 700; color: #4A4A4A">Inbox</h1>
-      </div>
-      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: 14px">
-        <a href="/inbox" style="color: {{allColor}}; font-weight: 600; text-decoration: underline; text-underline-offset: 4px">All</a>
-        <a href="/inbox?filter=unread" style="color: {{unreadColor}}; font-weight: 600; text-decoration: underline; text-underline-offset: 4px">Unread ({{unread}})</a>
-        <sc-if value="{{hasUnread}}"><form method="post" action="/inbox/read-all" style="margin: 0"><input type="hidden" name="csrf" value="{{csrf}}"><button type="submit" style="font-family: inherit; font-size: 14px; font-weight: 600; color: #FFFFFF; background: #137A69; border: 0; border-radius: 8px; padding: 10px 16px; min-height: 40px; cursor: pointer">Mark all read</button></form></sc-if>
-      </div>
-    </div>
-    <div style="background: #FFFFFF; border: 1px solid #E3E6E6; border-radius: 12px; overflow: hidden">
-      <sc-if value="{{empty}}"><div style="padding: 32px 24px; font-size: 14px; color: #5B6363">{{emptyText}}</div></sc-if>
-      <sc-for list="{{notices}}" as="n">
-        <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; padding: 20px 24px; border-bottom: 1px solid #E3E6E6; background: {{n.bg}}">
-          <div style="flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; background: {{n.dot}}" aria-hidden="true"></div>
-          <div style="flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 6px">
-            <div style="font-size: 14px; font-weight: {{n.weight}}; color: #2B2B2B">{{n.title}}<span style="font-weight: 400; color: #5B6363"> · {{n.when}}</span><span style="position: absolute; left: -9999px">{{n.state}}</span></div>
-            <div style="font-size: 14px; line-height: 22px; color: #4A4A4A; overflow-wrap: anywhere">{{n.body}}</div>
-            <sc-if value="{{n.hasLink}}"><a href="{{n.link}}" rel="noopener" style="font-size: 14px; font-weight: 600; color: #137A69; text-decoration: underline; text-underline-offset: 4px">Open</a></sc-if>
-          </div>
-          <sc-if value="{{n.unread}}"><form method="post" action="/inbox/read" style="margin: 0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{n.id}}"><button type="submit" style="font-family: inherit; font-size: 12px; font-weight: 600; color: #5B6363; background: none; border: 1px solid #E3E6E6; border-radius: 8px; padding: 8px 12px; min-height: 36px; cursor: pointer">Mark read</button></form></sc-if>
-        </div>
-      </sc-for>
-      <div style="display: flex; justify-content: center; padding: 16px">
-        <sc-if value="{{hasNext}}"><a href="{{nextHref}}" style="color: #137A69; text-decoration: underline; text-underline-offset: 4px; font-size: 14px; font-weight: 600">Show older notices</a></sc-if>
-      </div>
-    </div>
-    <div style="font-size: 12px; line-height: 18px; color: #5B6363">Notices are kept for 90 days once read and 180 days if unread, then deleted. You can switch some kinds off under Account.</div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Inbox · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}<main class="main"><div class="page pg">
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px"><div><h1 class="t">Inbox</h1><p class="lead">Notices from the apps and the team.</p></div>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px;font-size:14px">
+      <a href="/inbox" class="link" style="color:{{allColor}}">All</a><a href="/inbox?filter=unread" class="link" style="color:{{unreadColor}}">Unread ({{unread}})</a>
+      <sc-if value="{{hasUnread}}"><form method="post" action="/inbox/read-all" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn" type="submit" style="min-height:40px">Mark all read</button></form></sc-if></div></div>
+  <div class="list">
+    <sc-if value="{{empty}}"><div class="empty"><svg aria-hidden="true" width="96" height="72" viewBox="0 0 96 72" fill="none" stroke="#9AA6A4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 40l12-28h52l12 28"/><path d="M10 40v22a4 4 0 004 4h68a4 4 0 004-4V40H62a14 14 0 01-28 0z" fill="#F6F8F8"/><circle cx="48" cy="20" r="3" stroke="#1FAE98"/></svg><p>{{emptyText}}</p><a class="btn pri" href="/">Back to home</a></div></sc-if>
+    <sc-for list="{{notices}}" as="n"><div class="note-row" style="background:{{n.bg}}"><i class="dot" style="background:{{n.dot}}" aria-hidden="true"></i>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:6px"><div style="font-size:14px;font-weight:{{n.weight}}">{{n.title}}<span style="font-weight:400;color:#5B6363"> · {{n.when}}</span><span style="position:absolute;left:-9999px">{{n.state}}</span></div>
+        <div style="font-size:14px;line-height:22px;color:#4A4A4A;overflow-wrap:anywhere">{{n.body}}</div>
+        <sc-if value="{{n.hasLink}}"><a class="link" href="{{n.link}}" rel="noopener">Open</a></sc-if></div>
+      <sc-if value="{{n.unread}}"><form method="post" action="/inbox/read" style="margin:0"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{n.id}}"><button class="btn" type="submit" style="min-height:40px;padding:0 14px;font-size:13px">Mark read</button></form></sc-if></div></sc-for>
+    <sc-if value="{{hasNext}}"><div style="text-align:center;padding:14px"><a class="link" href="{{nextHref}}">Show older notices</a></div></sc-if>
   </div>
-</main>
+  <p class="fine">Notices are kept for 90 days once read and 180 days if unread, then deleted. You can switch some kinds off under Account.</p></div></main>
 {{{footer}}}</body></html>

@@ -5,9 +5,9 @@
  *   STAFF_IDLE_HOURS      24    signed out after this long without activity
  *   STAFF_ABSOLUTE_DAYS   7     FIXED from the sign-in that proved the second factor; activity never extends it. Also the cap of a staff refresh-token
  *                               family and of single sign-on into other apps (they must sign in again, second step included)
- *   STAFF_MAX_BROWSERS    3     the next sign-in ends the oldest
+ *   STAFF_MAX_BROWSERS    4     places (a browser is one place, a linked AuthBahn device two); at the limit the person chooses what to sign out
  *   USER_IDLE_DAYS        30    students and teachers: signed out after this long without activity
- *   USER_ABSOLUTE_DAYS    365   the longest a student's portal cookie lives (the operator may want 90 before launch)
+ *   USER_ABSOLUTE_DAYS    90    the longest a student's portal cookie lives
  *   USER_MAX_BROWSERS     4
  */
 export interface SessionPolicy {
@@ -19,7 +19,7 @@ export interface SessionPolicy {
   userMaxBrowsers: number;
 }
 
-export const DEFAULT_SESSIONS: SessionPolicy = { staffIdleHours: 24, staffAbsoluteDays: 7, staffMaxBrowsers: 3, userIdleDays: 30, userAbsoluteDays: 365, userMaxBrowsers: 4 };
+export const DEFAULT_SESSIONS: SessionPolicy = { staffIdleHours: 24, staffAbsoluteDays: 7, staffMaxBrowsers: 4, userIdleDays: 30, userAbsoluteDays: 90, userMaxBrowsers: 4 };
 
 const RANGES: Record<keyof SessionPolicy, [name: string, min: number, max: number]> = {
   staffIdleHours: ['STAFF_IDLE_HOURS', 1, 168],

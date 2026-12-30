@@ -24,7 +24,7 @@ export const APP_META: Record<string, { env: string; name: string; description: 
   'content-portal': { env: 'CONTENT_PORTAL_URL', name: 'Course portal', description: 'Upload, browse and download study material.', accent: '#2F7BC0' },
   rentals: { env: 'RENTAL_URL', name: 'Rentals', description: 'Rent hosting for your app with tokens.', accent: '#C77D1A', icon: 'hosting' },
   'campus-drop': { env: 'CAMPUS_DROP_URL', name: 'Campus Drop', description: 'Share files with people on campus.', accent: '#7A5BC7', icon: 'files' },
-  techpulse: { env: 'TECHPULSE_URL', name: 'TechPulse', description: 'Tech news and posts from the club.', accent: '#C74B6B', icon: 'content-portal' },
+  techpulse: { env: 'TECHPULSE_URL', name: 'TechPulse', description: 'Tech news and posts from the club.', accent: '#C74B6B', icon: 'techpulse' },
   git: { env: 'CAMPUS_GIT_URL', name: 'Git', description: 'College git for your projects.', accent: '#D1562B' },
   authbahn: { env: 'AUTHBAHN_WEB_URL', name: 'AuthBahn', description: 'Campus access sessions. Spend tokens for time and speed.', accent: '#1FAE98' },
   moderation: { env: 'MODERATOR_PORTAL_URL', name: 'Moderator portal', description: 'Review uploads, people and help requests.', accent: '#4A4A4A' },

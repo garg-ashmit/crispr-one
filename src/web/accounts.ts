@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import type { GoogleIdentity } from './google.js';
+import { parseRoll } from '../people.js';
 
 export type Resolved = { ok: true; userId: string; how: 'existing' | 'linked' | 'created' } | { ok: false; reason: 'inactive' };
 
@@ -25,6 +26,7 @@ export async function resolveGoogleAccount(identity: Pool, g: GoogleIdentity): P
         [g.sub],
       );
       if (known.rows[0]) {
+        await refreshReal(c, known.rows[0].id, g, email);
         await c.query('COMMIT');
         return known.rows[0].status === 'active' ? { ok: true, userId: known.rows[0].id, how: 'existing' } : { ok: false, reason: 'inactive' };
       }
@@ -35,11 +37,16 @@ export async function resolveGoogleAccount(identity: Pool, g: GoogleIdentity): P
           return { ok: false, reason: 'inactive' };
         }
         await c.query(`INSERT INTO identities (user_id, provider, subject) VALUES ($1, 'google', $2)`, [byEmail.rows[0].id, g.sub]);
+        await refreshReal(c, byEmail.rows[0].id, g, email);
         await c.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, 'identity.linked', $2, '{"provider":"google"}')`, [byEmail.rows[0].id, byEmail.rows[0].id]);
         await c.query('COMMIT');
         return { ok: true, userId: byEmail.rows[0].id, how: 'linked' };
       }
-      const created = await c.query<{ id: string }>(`INSERT INTO users (display_name, email) VALUES ($1, $2) RETURNING id`, [cleanName(g.name, email), email]);
+      const roll = parseRoll(email);
+      const created = await c.query<{ id: string }>(
+        `INSERT INTO users (display_name, real_name, email, roll_no, roll_program, roll_year, roll_branch, roll_number) VALUES ($1, $1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [cleanName(g.name, email), email, roll?.rollNo ?? null, roll?.program ?? null, roll?.year ?? null, roll?.branch ?? null, roll?.number ?? null],
+      );
       const id = created.rows[0]!.id;
       await c.query(`INSERT INTO identities (user_id, provider, subject) VALUES ($1, 'google', $2)`, [id, g.sub]);
       await c.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, 'user.created', $2, '{"provider":"google"}')`, [id, id]);
@@ -55,4 +62,14 @@ export async function resolveGoogleAccount(identity: Pool, g: GoogleIdentity): P
     }
   }
   throw new Error('could not resolve the account');
+}
+
+type Db = { query: (text: string, values?: unknown[]) => Promise<unknown> };
+/** At every sign-in: the real name comes from the college account (the person cannot change it) and the roll number from the e-mail. */
+async function refreshReal(c: Db, userId: string, g: GoogleIdentity, email: string): Promise<void> {
+  const roll = parseRoll(email);
+  await c.query(
+    `UPDATE users SET real_name = $2::text, roll_no = CASE WHEN $3::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users o WHERE o.roll_no = $3::text AND o.id <> $1) THEN $3::text ELSE roll_no END, roll_program = COALESCE($4::text, roll_program), roll_year = COALESCE($5::smallint, roll_year), roll_branch = COALESCE($6::text, roll_branch), roll_number = COALESCE($7::int, roll_number) WHERE id = $1 AND (real_name IS DISTINCT FROM $2::text OR roll_no IS NULL)`,
+    [userId, cleanName(g.name, email), roll?.rollNo ?? null, roll?.program ?? null, roll?.year ?? null, roll?.branch ?? null, roll?.number ?? null],
+  );
 }

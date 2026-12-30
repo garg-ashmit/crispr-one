@@ -8,7 +8,7 @@ import { simpleParser, type ParsedMail } from 'mailparser';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { freshDb } from './helpers.js';
-import { Browser } from './browser.js';
+import { Browser, chooseOldest } from './browser.js';
 import { buildApp } from '../src/app.js';
 import { createProvider } from '../src/oidc/provider.js';
 import { registerWeb } from '../src/web/portal.js';
@@ -117,7 +117,7 @@ describe('a student turns two-step verification on', () => {
     const id = await mkUser(e);
     const f = await signedIn(e);
     expect((await f.b.req('GET', '/account/security')).body).toContain('Turn it on');
-    expect((await f.b.req('GET', '/account')).body).toContain('Off · Turn on');
+    expect((await f.b.req('GET', '/account')).body).toContain('>Set up</a>');
     const setup = await f.b.req('GET', '/account/security/setup');
     const secret = secretOf(setup.body);
     const csrf = csrfOf(setup.body);
@@ -128,7 +128,7 @@ describe('a student turns two-step verification on', () => {
     expect(done.statusCode).toBe(200);
     expect(recoveryOf(done.body)).toHaveLength(10);
     expect(await hasSecondFactor(identity, id)).toBe(true);
-    expect((await f.b.req('GET', '/account')).body).toContain('On · Manage');
+    expect((await f.b.req('GET', '/account')).body).toContain('Authenticator is on.');
     // a new browser: the password alone no longer signs in
     await fresh(id);
     const g = await passwordFirst(e);
@@ -290,20 +290,31 @@ describe('session lifetimes and the browser limit', () => {
     expect((await f.b.req('GET', '/account')).statusCode).toBe(200);
   });
 
-  it('at most 4 browsers for a student: the fifth sign-in ends the oldest', async () => {
+  it('at most 4 places for a student: the fifth sign-in stops at a list, and only the choice ends a sign-in', async () => {
     const e = email();
     await mkUser(e);
     const browsers: Browser[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       const f = await signedIn(e);
       browsers.push(f.b);
       await new Promise((r) => setTimeout(r, 5));
     }
-    expect((await browsers[0]!.req('GET', '/account')).statusCode).toBe(302);
+    // the fifth: nothing is ended, the person sees the list
+    const b5 = new Browser(app, ip());
+    const start = await b5.follow(await b5.req('GET', '/auth/start'));
+    const uid = /\/interaction\/([^/"?]+)\/login"/.exec(start.res.body)![1]!;
+    const end = await b5.follow(await b5.req('POST', `/interaction/${uid}/login`, { email: e, password: GOOD }));
+    expect(end.res.body).toContain('4 places already');
+    for (const b of browsers) expect((await b.req('GET', '/account')).statusCode).toBe(200);
+    expect((await b5.req('GET', '/account')).statusCode).toBe(302); // not signed in yet
+    const done = await chooseOldest(b5, end.res.body);
+    expect(done.res.statusCode).toBe(200);
+    expect((await b5.req('GET', '/account')).statusCode).toBe(200);
+    expect((await browsers[0]!.req('GET', '/account')).statusCode).toBe(302); // the one that was chosen
     for (const b of browsers.slice(1)) expect((await b.req('GET', '/account')).statusCode).toBe(200);
   });
 
-  it('a moderator keeps at most 3 browsers', async () => {
+  it('a moderator has the same limit of 4 places', async () => {
     const e = email();
     const id = await mkUser(e, '{moderator}');
     const first = await passwordFirst(e);
@@ -319,7 +330,13 @@ describe('session lifetimes and the browser limit', () => {
       await f.b.follow(await f.b.req('POST', `/interaction/${f.uid}/mfa`, { code: codeFor(secret) }));
       browsers.push(f.b);
     }
+    await fresh(id);
+    const f = await passwordFirst(e);
+    const list = await f.b.follow(await f.b.req('POST', `/interaction/${f.uid}/mfa`, { code: codeFor(secret) }));
+    expect(list.res.body).toContain('4 places already');
+    for (const b of browsers) expect((await b.req('GET', '/account')).statusCode).toBe(200);
+    await chooseOldest(f.b, list.res.body);
+    expect((await f.b.req('GET', '/account')).statusCode).toBe(200);
     expect((await browsers[0]!.req('GET', '/account')).statusCode).toBe(302);
-    for (const b of browsers.slice(1)) expect((await b.req('GET', '/account')).statusCode).toBe(200);
   });
 });

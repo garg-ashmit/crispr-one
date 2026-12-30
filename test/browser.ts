@@ -32,6 +32,11 @@ export class Browser {
     this.store(res.headers['set-cookie']);
     return res;
   }
+  async postJson(url: string, body: unknown) {
+    const res = await this.a.inject({ method: 'POST', url, ...(this.remote ? { remoteAddress: this.remote } : {}), headers: { host: new URL(this.issuer).host, cookie: this.cookieFor(url), 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+    this.store(res.headers['set-cookie']);
+    return res;
+  }
   async upload(url: string, fields: Record<string, string>, file?: { name: string; type: string; data: Buffer }) {
     const boundary = '----t' + randomBytes(8).toString('hex');
     const parts: Buffer[] = [];
@@ -57,3 +62,10 @@ export class Browser {
   }
 }
 
+
+/** At the browser limit the sign-in stops at a list. Picks the LAST (oldest) entry on it and continues; returns the response that follows. */
+export async function chooseOldest(b: Browser, html: string) {
+  const handles = [...html.matchAll(/name="handle" value="([^"]+)"/g)].map((m) => m[1]!);
+  const csrf = /name="csrf" value="([^"]+)"/.exec(html)![1]!;
+  return b.follow(await b.req('POST', '/auth/choose', { csrf, handle: handles[handles.length - 1]! }));
+}

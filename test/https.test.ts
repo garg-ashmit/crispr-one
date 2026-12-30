@@ -5,7 +5,7 @@ import * as OTPAuth from 'otpauth';
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { freshDb } from './helpers.js';
-import { Browser } from './browser.js';
+import { Browser, chooseOldest } from './browser.js';
 import { buildApp } from '../src/app.js';
 import { createProvider } from '../src/oidc/provider.js';
 import { registerWeb } from '../src/web/portal.js';
@@ -124,9 +124,8 @@ describe('over https behind the gate', () => {
         let code = new OTPAuth.TOTP({ secret: OTPAuth.Secret.fromBase32(secret), digits: 6, period: 30, algorithm: 'SHA1' }).generate();
         if (enrolSecret) await identity.query('UPDATE mfa_credentials SET last_step = NULL WHERE user_id = $1', [id]); // time has passed since the last code
         const posted = await b.req('POST', `/interaction/${uid}/mfa`, { code });
-        if (!enrolSecret) await b.follow(await b.req('POST', `/interaction/${uid}/mfa/done`));
-        else await b.follow(posted);
-        return { b, secret };
+        const last = !enrolSecret ? await b.follow(await b.req('POST', `/interaction/${uid}/mfa/done`)) : await b.follow(posted);
+        return { b, secret, last };
       };
       const first = await signIn();
       const sid = first.b.jar.get('__Host-crisper_session')!.value;
@@ -135,6 +134,9 @@ describe('over https behind the gate', () => {
       expect(ttl).toBeLessThanOrEqual(2 * 3600);
       // one browser only: signing in again ends the first
       const second = await signIn(first.secret);
+      expect(second.last.res.body).toContain('1 places already'); // the list, nothing ended yet
+      expect((await first.b.req('GET', '/')).statusCode).toBe(200);
+      await chooseOldest(second.b, second.last.res.body);
       expect((await second.b.req('GET', '/')).statusCode).toBe(200);
       expect((await first.b.req('GET', '/')).statusCode).toBe(302);
     } finally {

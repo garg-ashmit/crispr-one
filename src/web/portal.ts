@@ -10,8 +10,11 @@ import type Provider from 'oidc-provider';
 import { activity, balance, totalsByApp } from '../ledger/ledger.js';
 import { loadUser, PORTAL_CLIENT } from '../oidc/provider.js';
 import { DEV_USERS } from '../seed.js';
+import { checkTicket, describeBrowser, DEVICE_LINK_DAYS, endSessions, handleOf, liveSessions, placesOf, TicketError, usedPlaces, type PlaceSession } from './places.js';
 import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from '../sessionPolicy.js';
-import { inboxPage, accountPage, docsPage, helpPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
+import { appUrl } from './apps.js';
+import { zip } from './dataExport.js';
+import { choosePage, inboxPage, accountPage, peoplePage, devicePage, type Profile, docsPage, helpPage, infoPage, privacyPage, authFormPage, editPage, errorPage, homePage, passwordPage, signInPage, tokensPage, type ActivityRow, type FormField } from './pages.js';
 import { getPrefs, PREF_KEYS, setPref, tilesFor, type PrefSlot, type Tile } from './apps.js';
 import { isTokenExempt } from '../ledger/exempt.js';
 import { ipAllowed, parseAllowList } from './net.js';
@@ -70,7 +73,7 @@ export interface WebContext {
 const SAVED: Record<string, string> = { '1': 'Your profile was saved.', photo: 'Your photo was updated.', removed: 'Your photo was removed.' };
 const b64 = (n: number): string => randomBytes(n).toString('base64url');
 
-interface PortalSession {
+interface PortalSession extends PlaceSession {
   sub: string;
   name: string;
   email: string;
@@ -101,6 +104,11 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   // __Secure- for the ones scoped to one sign-in's path. Over http (setup stage, tests) the plain names are used.
   const SESSION_COOKIE = secure ? '__Host-crisper_session' : 'crisper_session';
   const FLOW_COOKIE = secure ? '__Host-crisper_flow' : 'crisper_flow';
+  const PENDING_COOKIE = secure ? '__Host-crisper_pending' : 'crisper_pending';
+  const NEXT_COOKIE = secure ? '__Host-crisper_next' : 'crisper_next';
+  /** Where a sign-in may send the person back to afterwards (a fixed list, never an address taken from the request). */
+  const SAFE_NEXT = ['/device-link', '/account/data', '/account', '/help'];
+  const handleKey = randomBytes(32).toString('base64url');
   const devAllow = parseAllowList(ctx.devLoginAllow ?? ['127.0.0.1/32', '::1/128']);
   /** The passwordless dev sign-in exists only when switched on AND the request comes from an allowed address (req.ip is the socket address unless a proxy is trusted). */
   const addrKey = makeAddrKey(ctx.sharedAddresses);
@@ -110,7 +118,7 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     reply.header('X-Frame-Options', 'DENY');
     reply.header('Referrer-Policy', 'no-referrer');
     if (!reply.hasHeader('Cache-Control')) reply.header('Cache-Control', 'no-store'); // pages are never cached; fonts, logos and photos set their own
-    reply.header('Content-Security-Policy', "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    reply.header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'");
   });
 
   // ---- the OIDC provider itself: the raw request goes to the library untouched ----
@@ -293,23 +301,6 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
   const revokeSessions = async (sub: string, keep?: string): Promise<void> => {
     const ids = await ctx.valkey.smembers(`portal:user:${sub}`);
     for (const id of ids) if (id !== keep) await ctx.valkey.multi().del(`portal:session:${id}`).srem(`portal:user:${sub}`, id).exec();
-  };
-  /** Keeps at most maxSessions live portal sessions for the person: the oldest ones are ended, and index entries of expired ones are dropped. */
-  const enforceSessionCap = async (sub: string, keep: string, staff: boolean): Promise<void> => {
-    const ids = await ctx.valkey.smembers(`portal:user:${sub}`);
-    if (ids.length <= maxSessions(staff)) return;
-    const raws = await ctx.valkey.mget(ids.map((i) => `portal:session:${i}`));
-    const live: { id: string; at: number }[] = [];
-    ids.forEach((id, i) => {
-      const raw = raws[i];
-      if (raw) live.push({ id, at: Number((JSON.parse(raw) as { createdAt?: number }).createdAt ?? 0) });
-      else void ctx.valkey.srem(`portal:user:${sub}`, id);
-    });
-    live.sort((a, b) => a.at - b.at);
-    while (live.length > maxSessions(staff)) {
-      const old = live.shift()!;
-      if (old.id !== keep) await ctx.valkey.multi().del(`portal:session:${old.id}`).srem(`portal:user:${sub}`, old.id).exec();
-    }
   };
   const audit = (action: string, actor: string | null): Promise<unknown> =>
     ctx.identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, $2, $3, '{}')`, [actor, action, actor]).catch(() => undefined);
@@ -605,7 +596,8 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     return page(200, has ? 'Your password was changed. Your other browsers were signed out.' : 'Your password was set. You can now also sign in with it.', true);
   });
 
-  app.get<{ Querystring: { fresh?: string } }>('/auth/start', async (req, reply) => {
+  app.get<{ Querystring: { fresh?: string; next?: string } }>('/auth/start', async (req, reply) => {
+    if (req.query.next && SAFE_NEXT.includes(req.query.next)) setSession(reply, NEXT_COOKIE, req.query.next, 1800);
     const state = b64(24);
     const nonce = b64(24);
     const verifier = b64(48);
@@ -661,12 +653,64 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     const av = await ctx.identity.query<{ v: string | null }>('SELECT (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE id = $1 AND avatar_key IS NOT NULL', [String(claims.sub)]);
     const viaGoogle = await ctx.identity.query(`SELECT 1 FROM identities WHERE user_id = $1 AND provider = 'google'`, [String(claims.sub)]);
     const s: PortalSession = { sub: String(claims.sub), avatarV: av.rows[0]?.v ? Number(av.rows[0].v) : null, name: String(claims.name ?? ''), email: String(claims.email ?? ''), method: Array.isArray(claims.amr) && claims.amr.includes('pwd') ? 'Crispr password' : viaGoogle.rowCount ? 'Google account' : ctx.devFakeLogin ? 'Dev sign-in' : 'Crisper account', roles, csrf: b64(24), exempt: isTokenExempt(roles, ctx.tokenExemptRoles), idToken, createdAt: Date.now(), staff };
+    s.ua = describeBrowser(req.headers['user-agent']);
+    // Signing in again in the same browser (for example to prove who you are again) replaces that browser's old sign-in instead of taking a second place.
+    const mine = req.cookies[SESSION_COOKIE];
+    if (mine) {
+      const old = await ctx.valkey.get(`portal:session:${mine}`);
+      if (old && (JSON.parse(old) as PortalSession).sub === s.sub) await endSessions(ctx.valkey, s.sub, [mine]);
+    }
+    // At the limit nothing is ended silently: the person sees the list and chooses.
+    const places = placesOf(await liveSessions(ctx.valkey, s.sub), handleKey);
+    if (usedPlaces(places) + 1 > maxSessions(staff)) {
+      const token = b64(32);
+      await ctx.valkey.set(`portal:pending:${token}`, JSON.stringify({ s, csrf: b64(24), next: req.cookies[NEXT_COOKIE] ?? '' }), 'EX', 600);
+      setSession(reply, PENDING_COOKIE, token, 600);
+      void reply.clearCookie(FLOW_COOKIE, { path: '/', secure });
+      return reply.redirect('/auth/choose');
+    }
+    return startSession(req, reply, s);
+  });
+
+  const startSession = async (req: FastifyRequest, reply: FastifyReply, s: PortalSession) => {
     const id = b64(32);
-    await ctx.valkey.multi().set(`portal:session:${id}`, JSON.stringify(s), 'EX', lifetimes(staff).idle).sadd(`portal:user:${s.sub}`, id).expire(`portal:user:${s.sub}`, 366 * 24 * 3600).exec();
-    await enforceSessionCap(s.sub, id, staff);
-    setSession(reply, SESSION_COOKIE, id, lifetimes(staff).abs);
+    await ctx.valkey.multi().set(`portal:session:${id}`, JSON.stringify(s), 'EX', lifetimes(s.staff).idle).sadd(`portal:user:${s.sub}`, id).expire(`portal:user:${s.sub}`, 366 * 24 * 3600).exec();
+    setSession(reply, SESSION_COOKIE, id, lifetimes(s.staff).abs);
     void reply.clearCookie(FLOW_COOKIE, { path: '/', secure });
-    return reply.redirect('/');
+    void reply.clearCookie(PENDING_COOKIE, { path: '/', secure });
+    const next = SAFE_NEXT.includes(req.cookies[NEXT_COOKIE] ?? '') ? req.cookies[NEXT_COOKIE]! : '/';
+    void reply.clearCookie(NEXT_COOKIE, { path: '/', secure });
+    return reply.redirect(next);
+  };
+
+  // ---- the list at the browser limit ----
+  const pending = async (req: FastifyRequest) => {
+    const t = req.cookies[PENDING_COOKIE];
+    const raw = t ? await ctx.valkey.get(`portal:pending:${t}`) : null;
+    return raw && t ? { token: t, ...(JSON.parse(raw) as { s: PortalSession; csrf: string; next: string }) } : null;
+  };
+  const chooserPage = async (p: NonNullable<Awaited<ReturnType<typeof pending>>>, message = '') => {
+    const places = placesOf(await liveSessions(ctx.valkey, p.s.sub), handleKey, undefined);
+    return choosePage({ csrf: p.csrf, places, limit: maxSessions(p.s.staff), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), message });
+  };
+  app.get('/auth/choose', async (req, reply) => {
+    const p = await pending(req);
+    if (!p) return reply.redirect('/auth/start');
+    return reply.type('text/html').send(await chooserPage(p));
+  });
+  app.post<{ Body: { csrf?: string; handle?: string } }>('/auth/choose', async (req, reply) => {
+    const p = await pending(req);
+    if (!p) return reply.redirect('/auth/start');
+    if (!csrfOk({ csrf: p.csrf }, req.body?.csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
+    const places = placesOf(await liveSessions(ctx.valkey, p.s.sub), handleKey, undefined);
+    const hit = places.find((x) => x.handle === req.body?.handle);
+    if (!hit) return reply.code(400).type('text/html').send(await chooserPage(p, 'That sign-in is already gone. Choose another.'));
+    await endSessions(ctx.valkey, p.s.sub, hit.ids);
+    await audit('session.ended_by_choice', p.s.sub);
+    const left = placesOf(await liveSessions(ctx.valkey, p.s.sub), handleKey, undefined);
+    if (usedPlaces(left) + 1 > maxSessions(p.s.staff)) return reply.type('text/html').send(await chooserPage(p, 'Signed out. You need to free one more place.'));
+    await ctx.valkey.del(`portal:pending:${p.token}`);
+    return startSession(req, reply, p.s);
   });
 
   /** Load the portal session, enforcing the absolute lifetime and sliding the idle one. */
@@ -712,43 +756,169 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     return reply.type('text/html').send(tokensPage(s, bal, page.items.map(toRow), totals, page.next));
   });
 
-  app.get('/account', async (req, reply) => {
+  const loadProfile = async (sub: string): Promise<Profile> => {
+    const r = await ctx.identity.query<{ display_name: string; real_name: string | null; roll_no: string | null; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null }>(
+      'SELECT display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url FROM users WHERE id = $1',
+      [sub],
+    );
+    const u = r.rows[0];
+    return { displayName: u?.display_name ?? '', realName: u?.real_name ?? u?.display_name ?? '', rollNo: u?.roll_no ?? null, year: u?.roll_year ?? null, branch: u?.roll_branch ?? null, bio: u?.bio ?? null, github: u?.github_url ?? null };
+  };
+  const placesFor = async (s: { sub: string; id: string; staff: boolean }) => placesOf(await liveSessions(ctx.valkey, s.sub), handleKey, s.id);
+  /** The other apps that hold data about the person: a setting, "Name|https://address" separated by commas. */
+  const otherApps = (): { name: string; href: string }[] =>
+    (process.env.DATA_EXPORT_APPS ?? '').split(',').map((x) => x.trim().split('|')).flatMap(([name, href]) => {
+      const u = name && href ? appUrl({ X: href }, 'X') : null;
+      return u ? [{ name: name!.slice(0, 40), href: u }] : [];
+    });
+
+  app.get<{ Querystring: { msg?: string } }>('/account', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
-    const [prefs, bal] = await Promise.all([getPrefs(ctx.identity, s.sub), s.showTokens ? balance(ctx.ledger, s.sub) : 0]);
-    return reply.type('text/html').send(accountPage(s, bal, s.tiles, prefs, await hasPassword(ctx.identity, s.sub), await hasSecondFactor(ctx.identity, s.sub)));
+    const [prefs, profile, places] = await Promise.all([getPrefs(ctx.identity, s.sub), loadProfile(s.sub), placesFor(s)]);
+    const msg = ({ ended: 'Signed out there.' } as Record<string, string>)[req.query.msg ?? ''];
+    return reply.type('text/html').send(
+      accountPage(s, { prefs, hasPassword: await hasPassword(ctx.identity, s.sub), hasMfa: await hasSecondFactor(ctx.identity, s.sub), profile, places, limit: maxSessions(s.staff), installUrl: appUrl(process.env, 'AUTHBAHN_INSTALL_URL'), otherApps: otherApps(), ...(msg ? { message: msg } : {}) }),
+    );
   });
 
   app.get<{ Querystring: { saved?: string } }>('/account/edit', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
-    return reply.type('text/html').send(editPage(s, { ...(SAVED[req.query.saved ?? ''] ? { message: SAVED[req.query.saved!], ok: true } : {}), photoEnabled: !!ctx.store }));
+    return reply.type('text/html').send(editPage(s, { ...(SAVED[req.query.saved ?? ''] ? { message: SAVED[req.query.saved!], ok: true } : {}), photoEnabled: !!ctx.store, profile: await loadProfile(s.sub) }));
+  });
+
+  // Public profile: only for signed-in people. Name, photo, year, branch, bio and link. Never e-mail, tokens or sessions.
+  app.get<{ Params: { roll: string } }>('/people/:roll', async (req, reply) => {
+    const s = await session(req, reply);
+    if (!s) return reply;
+    const r = await ctx.identity.query<{ id: string; display_name: string; real_name: string | null; roll_no: string; roll_year: number | null; roll_branch: string | null; bio: string | null; github_url: string | null; v: string | null }>(
+      `SELECT id, display_name, real_name, roll_no, roll_year, roll_branch, bio, github_url, (EXTRACT(EPOCH FROM avatar_updated_at) * 1000)::bigint AS v FROM users WHERE roll_no = $1 AND status = 'active'`,
+      [req.params.roll.toLowerCase()],
+    );
+    const u = r.rows[0];
+    if (!u) return reply.code(404).type('text/html').send(errorPage('Not found', 'There is no profile with that roll number.'));
+    return reply.type('text/html').send(peoplePage(s, { sub: u.id, avatarV: u.v ? Number(u.v) : null, displayName: u.display_name, realName: u.real_name ?? u.display_name, rollNo: u.roll_no, year: u.roll_year, branch: u.roll_branch, bio: u.bio, github: u.github_url }));
+  });
+
+  // ---- "Download my data": a ZIP with JSON and the photo. Needs a fresh sign-in (10 minutes) and works once an hour. Only Crispr One's own data. ----
+  app.get('/account/data', async (req, reply) => {
+    const s = await session(req, reply);
+    if (!s) return reply;
+    if (Date.now() - s.createdAt > 10 * 60_000) return reply.redirect('/auth/start?fresh=1&next=/account/data');
+    if ((await ctx.valkey.set(`export:${s.sub}`, '1', 'EX', 3600, 'NX')) !== 'OK') {
+      return reply.code(429).type('text/html').send(errorPage('Try again later', 'You can download your data once an hour. Try again later.'));
+    }
+    try {
+      const u = await ctx.identity.query(
+        `SELECT id, display_name, real_name, email, roles, status, roll_no, roll_program, roll_year, roll_branch, roll_number, bio, github_url, avatar_key, created_at FROM users WHERE id = $1`,
+        [s.sub],
+      );
+      const row = u.rows[0] as { avatar_key: string | null } & Record<string, unknown>;
+      const { avatar_key: avatarKey, ...profile } = row;
+      const [ids, prefs, audits, notices] = await Promise.all([
+        ctx.identity.query(`SELECT provider, created_at FROM identities WHERE user_id = $1`, [s.sub]),
+        getPrefs(ctx.identity, s.sub),
+        ctx.identity.query(`SELECT at, action FROM audit_log WHERE actor = $1::uuid OR target = $1::text ORDER BY id DESC LIMIT 1000`, [s.sub]),
+        listNotices(ctx.identity, s.sub, { limit: 100 }),
+      ]);
+      const rows: unknown[] = [];
+      let cursor: string | undefined;
+      for (let i = 0; i < 50; i++) {
+        const page = await activity(ctx.ledger, s.sub, 100, cursor);
+        rows.push(...page.items.map(({ id: _id, ...r }) => r));
+        if (!page.next) break;
+        cursor = page.next;
+      }
+      const json = (v: unknown) => Buffer.from(JSON.stringify(v, null, 2), 'utf8');
+      const files = [
+        { name: 'profile.json', data: json({ ...profile, sign_in_methods: ids.rows, notification_settings: prefs }) },
+        { name: 'tokens.json', data: json({ balance: await balance(ctx.ledger, s.sub), history: rows }) },
+        { name: 'inbox.json', data: json(notices.items) },
+        { name: 'security-log.json', data: json(audits.rows) },
+        { name: 'README.txt', data: Buffer.from('Everything Crispr One holds about you, made ' + new Date().toISOString() + '.\nOther apps keep their own data; ask them separately.\n') },
+      ];
+      if (avatarKey && ctx.store) {
+        const obj = await ctx.store.get(avatarKey);
+        if (obj) files.push({ name: 'photo.webp', data: Buffer.from(obj.body as Buffer) });
+      }
+      await audit('data.exported', s.sub);
+      return reply.header('Content-Disposition', 'attachment; filename="crispr-one-my-data.zip"').type('application/zip').send(zip(files));
+    } catch (e) {
+      await ctx.valkey.del(`export:${s.sub}`); // a failed attempt does not use up the hour
+      throw e;
+    }
+  });
+
+  app.post<{ Body: { csrf?: string; handle?: string } }>('/account/places/end', async (req, reply) => {
+    const s = await session(req, reply);
+    if (!s) return reply;
+    if (!csrfOk(s, req.body?.csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
+    const hit = (await placesFor(s)).find((p) => p.handle === req.body?.handle && !p.current);
+    if (hit) {
+      await endSessions(ctx.valkey, s.sub, hit.ids);
+      await audit('session.ended_by_user', s.sub);
+    }
+    return reply.redirect('/account?msg=ended');
+  });
+
+  // ---- AuthBahn device link: AuthBahn opens /device-link#<ticket>. Without the public key setting the whole function is off. ----
+  const devicePem = (): string => (process.env.AUTHBAHN_DEVICE_PUBLIC_KEY ?? '').trim();
+  app.get('/device-link', async (_req, reply) => (devicePem() ? reply.type('text/html').send(devicePage()) : reply.code(404).type('text/html').send(errorPage('Not found', 'Not found.'))));
+  app.post<{ Body: { ticket?: string } }>('/device-link/confirm', async (req, reply) => {
+    const pem = devicePem();
+    if (!pem) return reply.code(404).send({ message: 'Not found.' });
+    const id = req.cookies[SESSION_COOKIE];
+    const raw = id ? await ctx.valkey.get(`portal:session:${id}`) : null;
+    if (!id || !raw) return reply.code(401).send({ message: 'Sign in first.' });
+    const sess = JSON.parse(raw) as PortalSession;
+    let t;
+    try {
+      t = await checkTicket(ctx.valkey, pem, ctx.issuer, String(req.body?.ticket ?? ''));
+    } catch (e) {
+      if (e instanceof TicketError) return reply.code(400).send({ message: e.message });
+      throw e;
+    }
+    // The ticket must be for the person who is signed in here.
+    if (t.sub !== sess.sub) {
+      await audit('device.refused', sess.sub);
+      return reply.code(403).send({ message: 'This link is for a different account. Sign in with the account you use in AuthBahn.' });
+    }
+    await ctx.valkey.set(`portal:session:${id}`, JSON.stringify({ ...sess, deviceId: t.deviceId, deviceName: t.deviceName, deviceUntil: Date.now() + DEVICE_LINK_DAYS * 86400_000 }), 'KEEPTTL');
+    await audit('device.linked', sess.sub);
+    return reply.send({ message: `${t.deviceName} is linked for ${DEVICE_LINK_DAYS} days. All browsers on it count as 2 places. Open the link again from AuthBahn to renew it.` });
   });
 
   const csrfOk = (s: { csrf: string }, given: unknown): boolean => typeof given === 'string' && safeEqual(given, s.csrf);
   registerSecurity(app, { identity: ctx.identity, valkey: ctx.valkey, mfaKey: ctx.mfaKey }, { session, csrfOk, audit, revokeSessions, addrKey });
 
-  app.post<{ Body: { csrf?: string; displayName?: string } }>('/account/edit', async (req, reply) => {
+  app.post<{ Body: { csrf?: string; displayName?: string; bio?: string; github?: string } }>('/account/edit', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
     if (!csrfOk(s, req.body?.csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
     const name = String(req.body?.displayName ?? '').replace(/\s+/g, ' ').trim();
     // eslint-disable-next-line no-control-regex
     if (name.length < 1 || name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)) {
-      return reply.code(400).type('text/html').send(editPage(s, { message: 'Enter a name between 1 and 80 characters.', photoEnabled: !!ctx.store }));
+      return reply.code(400).type('text/html').send(editPage(s, { message: 'Enter a name between 1 and 80 characters.', photoEnabled: !!ctx.store, profile: await loadProfile(s.sub) }));
     }
-    await ctx.identity.query('UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1', [s.sub, name]);
+    const bio = String(req.body?.bio ?? '').replace(/\r\n/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+    const ghRaw = String(req.body?.github ?? '').trim();
+    const github = ghRaw ? /^(?:https:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9-]{1,39})\/?$/.exec(ghRaw)?.[1] : null;
+    if (bio.length > 280 || github === undefined) {
+      return reply.code(400).type('text/html').send(editPage(s, { message: bio.length > 280 ? 'The bio can have at most 280 characters.' : 'Use a link like https://github.com/your-name.', photoEnabled: !!ctx.store, profile: { ...(await loadProfile(s.sub)), bio, github: ghRaw } }));
+    }
+    await ctx.identity.query('UPDATE users SET display_name = $2, bio = $3, github_url = $4, updated_at = now() WHERE id = $1', [s.sub, name, bio || null, github ? `https://github.com/${github}` : null]);
     await ctx.identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, 'profile.update', $2, '{}')`, [s.sub, s.sub]);
     await ctx.valkey.set(`portal:session:${s.id}`, JSON.stringify({ ...stripView(s), name }), 'KEEPTTL');
     return reply.redirect('/account/edit?saved=1');
   });
 
-  const photoPage = (s: PortalSession & { showTokens: boolean; tiles: Tile[]; unread?: number | null }, message: string) => editPage(s, { message, photoEnabled: !!ctx.store });
+  const photoPage = async (s: PortalSession & { showTokens: boolean; tiles: Tile[]; unread?: number | null }, message: string) => editPage(s, { message, photoEnabled: !!ctx.store, profile: await loadProfile(s.sub) });
 
   app.post('/account/photo', async (req, reply) => {
     const s = await session(req, reply);
     if (!s) return reply;
-    if (!ctx.store) return reply.code(503).type('text/html').send(photoPage(s, 'Photo upload is not switched on for this server yet.'));
+    if (!ctx.store) return reply.code(503).type('text/html').send(await photoPage(s, 'Photo upload is not switched on for this server yet.'));
     let csrf: string | undefined;
     let file: Buffer | undefined;
     try {
@@ -759,16 +929,16 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
         } else if (part.fieldname === 'csrf') csrf = String(part.value);
       }
     } catch (e) {
-      if ((e as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') return reply.code(413).type('text/html').send(photoPage(s, 'That file is too large. The limit is 2 MB.'));
-      return reply.code(400).type('text/html').send(photoPage(s, 'The upload could not be read. Try again.'));
+      if ((e as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') return reply.code(413).type('text/html').send(await photoPage(s, 'That file is too large. The limit is 2 MB.'));
+      return reply.code(400).type('text/html').send(await photoPage(s, 'The upload could not be read. Try again.'));
     }
     if (!csrfOk(s, csrf)) return reply.code(403).type('text/html').send(errorPage('Forbidden', 'The request could not be verified.'));
-    if (!file?.length) return reply.code(400).type('text/html').send(photoPage(s, 'Choose a picture first.'));
+    if (!file?.length) return reply.code(400).type('text/html').send(await photoPage(s, 'Choose a picture first.'));
     let webp: Buffer;
     try {
       webp = await processAvatar(file);
     } catch (e) {
-      if (e instanceof AvatarError) return reply.code(400).type('text/html').send(photoPage(s, e.message));
+      if (e instanceof AvatarError) return reply.code(400).type('text/html').send(await photoPage(s, e.message));
       throw e;
     }
     const key = objectKey(ctx.envName ?? 'dev');

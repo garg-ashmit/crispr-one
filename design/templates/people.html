@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{title}} · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body class="shell">{{{topbar}}}<main class="main"><div class="page pg">
+  <div><a class="link" href="/" style="font-size:14px">← Home</a></div>
+  <div class="card prof"><div class="av big">{{{avatar}}}</div>
+    <div style="min-width:0;display:flex;flex-direction:column;gap:6px;flex:1 1 220px"><h1 class="t" style="overflow-wrap:anywhere">{{displayName}}</h1>
+      <span class="fine" style="font-size:14px">{{realName}} · {{rollNo}}</span>
+      <span class="fine" style="font-size:14px">{{studyLine}}</span>
+      <sc-if value="{{bio}}"><p style="margin:8px 0 0;font-size:15px;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere">{{bio}}</p></sc-if>
+      <sc-if value="{{github}}"><a class="link" href="{{github}}" rel="noopener nofollow">{{github}}</a></sc-if>
+    </div></div></div></main>
+{{{footer}}}</body></html>

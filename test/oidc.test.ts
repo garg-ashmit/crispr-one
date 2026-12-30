@@ -210,6 +210,8 @@ describe('tokens for every category of dummy user', () => {
 
 describe('the portal, signed in through our own provider', () => {
   async function portalLogin(a: FastifyInstance, userId: string) {
+    for (const id of await valkey.smembers(`portal:user:${userId}`)) await valkey.del(`portal:session:${id}`); // many tests sign the same dummy person in: start from none, the limit has its own tests
+    await valkey.del(`portal:user:${userId}`);
     const b = new Browser(a);
     const start = await b.req('GET', '/auth/start');
     const page = await b.follow(start);
@@ -247,7 +249,7 @@ describe('the portal, signed in through our own provider', () => {
     const { b, home } = await portalLogin(app, DEV_USERS[1].id);
     expect(home.body).not.toContain('href="/tokens"');
     expect((await b.req('GET', '/tokens')).headers.location).toBe('/');
-    expect((await b.req('GET', '/account')).body).toContain('Not used for teachers');
+    expect((await b.req('GET', '/account')).body).toContain('Where you are signed in');
     expect((await b.req('GET', '/docs')).body).not.toContain('href="/tokens"');
     const student = (await portalLogin(app, DEV_USERS[0].id)).home.body;
     expect(student).toContain('href="/tokens"');
@@ -302,7 +304,8 @@ describe('the portal, signed in through our own provider', () => {
     const form = (await b.req('GET', '/account/edit')).body;
     expect(form).toContain('Edit profile');
     expect(form).toContain('value="Aarav Student"');
-    expect(form).toMatch(/<input[^>]*value="student@dev.example.test"[^>]*disabled/); // e-mail is not editable
+    expect(form).not.toContain('student@dev.example.test'); // no e-mail box, no role box
+    expect(form).toContain('name="bio"');
     const csrf = /name="csrf" value="([^"]+)"/.exec(form)![1]!;
     expect((await b.req('POST', '/account/edit', { csrf: 'wrong', displayName: 'X' })).statusCode).toBe(403);
     expect((await b.req('POST', '/account/edit', { csrf, displayName: '   ' })).statusCode).toBe(400);
@@ -325,8 +328,8 @@ describe('the portal, signed in through our own provider', () => {
     const state = async () => /aria-label="Token changes"|aria-checked="(true|false)" aria-label="Token changes"/.exec((await b.req('GET', '/account')).body);
     const acc = (await b.req('GET', '/account')).body;
     expect(acc).toMatch(/aria-checked="true" aria-label="Token changes"/);
-    expect(acc).toMatch(/<a href="\/account\/security"[^>]*>Off · Turn on<\/a>/);
-    expect(acc).toMatch(/<a href="\/account\/password"[^>]*>Set<\/a>/); // this account has no password yet
+    expect(acc).toMatch(/<a class="btn" href="\/account\/security">Set up<\/a>/);
+    expect(acc).toMatch(/<a class="btn" href="\/account\/password">Set<\/a>/); // this account has no password yet
     const csrf = /name="csrf" value="([^"]+)"/.exec(acc)![1]!;
     expect((await b.req('POST', '/account/prefs', { csrf: 'x', key: 'n1' })).statusCode).toBe(403);
     expect((await b.req('POST', '/account/prefs', { csrf, key: 'nope' })).statusCode).toBe(400);
@@ -413,7 +416,7 @@ describe('profile photo', () => {
     const b = await login(DEV_USERS[0].id);
     const sub = DEV_USERS[0].id;
     const form = (await b.req('GET', '/account/edit')).body;
-    expect(form).toContain('Profile photo');
+    expect(form).toContain('Choose a photo');
     expect(form).toContain('type="file"');
     expect(form).not.toContain('/photo/');
     const csrf = await csrfOf(b);
@@ -687,15 +690,15 @@ describe('session settings and the staff caps', () => {
   it('settings are validated: defaults, overrides, and a typo stops the start instead of loosening a limit', () => {
     expect(parseSessionPolicy({})).toEqual(DEFAULT_SESSIONS);
     expect(parseSessionPolicy({ STAFF_IDLE_HOURS: '', USER_IDLE_DAYS: '  ' })).toEqual(DEFAULT_SESSIONS); // compose passes unset settings as empty strings
-    expect(parseSessionPolicy({ STAFF_IDLE_HOURS: '2', STAFF_ABSOLUTE_DAYS: '3', USER_ABSOLUTE_DAYS: '90', USER_MAX_BROWSERS: '2' })).toMatchObject({ staffIdleHours: 2, staffAbsoluteDays: 3, userAbsoluteDays: 90, userMaxBrowsers: 2, staffMaxBrowsers: 3 });
+    expect(parseSessionPolicy({ STAFF_IDLE_HOURS: '2', STAFF_ABSOLUTE_DAYS: '3', USER_ABSOLUTE_DAYS: '90', USER_MAX_BROWSERS: '2' })).toMatchObject({ staffIdleHours: 2, staffAbsoluteDays: 3, userAbsoluteDays: 90, userMaxBrowsers: 2, staffMaxBrowsers: 4 });
     for (const bad of [{ STAFF_ABSOLUTE_DAYS: '0' }, { STAFF_ABSOLUTE_DAYS: '31' }, { STAFF_IDLE_HOURS: '7.5' }, { STAFF_IDLE_HOURS: '1e2' }, { USER_MAX_BROWSERS: '-1' }, { USER_IDLE_DAYS: 'thirty' }, { USER_MAX_BROWSERS: '21' }]) {
       expect(() => parseSessionPolicy(bad), JSON.stringify(bad)).toThrow(/must be a whole number/);
     }
     expect(() => parseSessionPolicy({ USER_IDLE_DAYS: '100', USER_ABSOLUTE_DAYS: '90' })).toThrow(/cannot be longer/);
     expect(() => parseSessionPolicy({ STAFF_IDLE_HOURS: '100', STAFF_ABSOLUTE_DAYS: '2' })).toThrow(/cannot be longer/);
     expect(lifetimesOf(DEFAULT_SESSIONS, true)).toEqual({ idle: 24 * 3600, abs: 7 * DAYS });
-    expect(lifetimesOf(DEFAULT_SESSIONS, false)).toEqual({ idle: 30 * DAYS, abs: 365 * DAYS });
-    expect(maxSessionsOf(DEFAULT_SESSIONS, true)).toBe(3);
+    expect(lifetimesOf(DEFAULT_SESSIONS, false)).toEqual({ idle: 30 * DAYS, abs: 90 * DAYS });
+    expect(maxSessionsOf(DEFAULT_SESSIONS, true)).toBe(4);
     expect(maxSessionsOf(DEFAULT_SESSIONS, false)).toBe(4);
   });
 

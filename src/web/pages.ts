@@ -1,4 +1,6 @@
 import { uptime } from 'node:os';
+import { studyYear } from '../people.js';
+import { usedPlaces, type Place } from './places.js';
 import { esc, icon, render } from './render.js';
 import type { Tile } from './apps.js';
 import type { Notice } from '../inbox/store.js';
@@ -121,6 +123,10 @@ const tileData = (tiles: Tile[], size: number) =>
     attrs: ' rel="noopener"',
   }));
 
+/** The name people know an app by. The ledger knows clients by their id. */
+const APP_LABELS: Record<string, string> = { 'content-portal': 'Course portal', 'content-portal-ledger': 'Course portal', 'rental-service': 'Rentals', authbahn: 'AuthBahn', 'campus-drop': 'Campus Drop', techpulse: 'TechPulse', 'campus-git': 'Git', 'game-lobbies': 'Game Lobbies', system: 'Crispr One' };
+export const appLabel = (id: string): string => APP_LABELS[id] ?? cap(id.replace(/[-_]+/g, ' '));
+
 const NO_TOKENS = 'Teacher accounts are not part of the token system. You are never limited by tokens.';
 
 export function homePage(v: Viewer, balance: number, recent: ActivityRow[], tiles: Tile[]): string {
@@ -133,7 +139,7 @@ export function homePage(v: Viewer, balance: number, recent: ActivityRow[], tile
     balanceText: v.showTokens ? balance : '—',
     noRecent: !v.showTokens || recent.length === 0,
     noRecentText: v.showTokens ? 'No activity yet.' : NO_TOKENS,
-    recent: recent.slice(0, 2).map((r) => ({ reason: label(r.reason), app: r.app, when: whenShort(r.at), amount: signed(r.amount), color: r.amount > 0 ? GOOD : BAD })),
+    recent: recent.slice(0, 2).map((r) => ({ reason: label(r.reason), app: appLabel(r.app), when: whenShort(r.at), amount: signed(r.amount), color: r.amount > 0 ? GOOD : BAD })),
   });
 }
 
@@ -142,64 +148,52 @@ export function tokensPage(v: Viewer, balance: number, rows: ActivityRow[], tota
   return render('tokens', {
     ...chrome(v, 'tokens'),
     balance,
-    rows: rows.map((r) => ({ reason: label(r.reason), app: r.app, when: whenLong(r.at), amount: signed(r.amount), balance: r.balanceAfter, color: r.amount > 0 ? GOOD : BAD })),
+    rows: rows.map((r) => ({ reason: label(r.reason), app: appLabel(r.app), when: whenLong(r.at), amount: signed(r.amount), balance: r.balanceAfter, color: r.amount > 0 ? GOOD : BAD })),
     apps: totals.map((t) => ({
-      name: t.app,
+      name: appLabel(t.app),
       total: [t.earned ? `+${t.earned} earned` : '', t.spent ? `-${t.spent} spent` : ''].filter(Boolean).join(', '),
       width: `${Math.max(4, Math.round(((t.earned + t.spent) / max) * 100))}%`,
     })),
+    noRows: rows.length === 0,
     hasNext: next !== null,
     nextHref: next ? `/tokens?cursor=${encodeURIComponent(next)}` : '',
   });
 }
 
-export function accountPage(v: Viewer, balance: number, tiles: Tile[], prefs: Record<'n1' | 'n2' | 'n3', boolean>, hasPassword = false, hasMfa = false): string {
-  // Not wired yet (build steps 7 and 10): password change, security keys, second factor. They are shown disabled.
-  const dataRows = tiles.filter((t) => t.dataLabel).map((t) => ({ label: t.dataLabel, description: `Download what ${t.name} recorded about you.`, live: t.status === 'live' && !!t.dataUrl, soon: !(t.status === 'live' && t.dataUrl), href: esc(t.dataUrl ?? '#') }));
-  const sw = (on: boolean) => ({ on, left: on ? '23px' : '3px', track: on ? GOOD : '#C9CFCF' });
-  return render('account', {
-    ...chrome(v, 'account'),
-    email: v.email,
-    roleLabel: cap(topRole(v.roles)),
-    method: v.method,
-    passwordLabel: hasPassword ? 'Change' : 'Set',
-    balanceText: v.showTokens ? `${balance} tokens` : 'Not used for teachers',
-    tiles: tileData(tiles, 20),
-    hasData: dataRows.length > 0,
-    dataRows,
-    mfaLabel: hasMfa ? 'Manage' : 'Turn on', mfaState: hasMfa ? 'On' : 'Off', n1: sw(prefs.n1), n2: sw(prefs.n2), n3: sw(prefs.n3),
-    sessions: [{ device: 'This browser', where: 'Signed in now', current: true, other: false }],
-  });
-}
-
-
-
 const SPOKE = '#1FAE98';
-/** The way a change reaches the server, drawn top to bottom so it reads on a phone without zooming. */
+const FONT = 'font-family="Montserrat,Helvetica,Arial,sans-serif"';
+/** The way a change reaches the server, drawn top to bottom so it reads on a phone without zooming. Everything is centred on x = 180. */
 function flowSvg(): string {
-  const steps = ['Code', 'Checks on GitHub', 'Virus and secret scan', 'Review', 'Copy on the server', 'Check', 'Live'];
+  const steps = ['Code', 'Checks on GitHub', 'Security scan', 'Review', 'Copy on the server', 'Check', 'Live'];
   const h = 52;
-  const body = steps
-    .map((t, i) => `<rect x="20" y="${10 + i * h}" width="260" height="38" rx="8" fill="${i === steps.length - 1 ? SPOKE : '#F6F8F8'}" stroke="#C9CFCF"/><text x="150" y="${34 + i * h}" text-anchor="middle" font-size="15" font-weight="600" fill="#0D1B1D">${esc(t)}</text>${i < steps.length - 1 ? `<path d="M150 ${48 + i * h} v14" stroke="#5B6363" stroke-width="2"/><path d="M145 ${57 + i * h} l5 6 l5 -6" fill="none" stroke="#5B6363" stroke-width="2"/>` : ''}`)
-    .join('');
-  const back = `<path d="M280 ${10 + 6 * h + 19} h14 V${10 + 4 * h + 19} h-14" fill="none" stroke="#D9604C" stroke-width="2" stroke-dasharray="4 3"/><text x="300" y="${10 + 5 * h + 24}" font-size="13" font-weight="600" fill="#D9604C">way back</text>`;
-  return `<svg viewBox="0 0 380 ${steps.length * h + 10}" role="img" aria-label="Code, checks on GitHub, virus and secret scan, review, copy on the server, check, live, with a way back" style="max-width:420px;margin:0 auto" font-family="Montserrat,Helvetica,Arial,sans-serif">${body}${back}</svg>`;
+  const box = (t: string, y: number, fill: string, stroke: string, dash = '') =>
+    `<rect x="40" y="${y}" width="280" height="38" rx="8" fill="${fill}" stroke="${stroke}"${dash ? ` stroke-dasharray="${dash}"` : ''}/><text x="180" y="${y + 24}" text-anchor="middle" font-size="15" font-weight="600" fill="#0D1B1D">${esc(t)}</text>`;
+  const arrow = (y: number) => `<path d="M180 ${y} v12" stroke="#5B6363" stroke-width="2"/><path d="M175 ${y + 8} l5 6 l5 -6" fill="none" stroke="#5B6363" stroke-width="2"/>`;
+  let body = '';
+  steps.forEach((t, i) => {
+    body += box(t, 10 + i * h, i === steps.length - 1 ? SPOKE : '#F6F8F8', '#C9CFCF') + (i < steps.length - 1 ? arrow(48 + i * h) : '');
+  });
+  const y = 10 + steps.length * h;
+  body += `<path d="M180 ${y - 4} v8" stroke="#D9604C" stroke-width="2" stroke-dasharray="3 3"/>` + box('Way back to the previous version', y + 6, '#FFFFFF', '#D9604C', '5 4');
+  return `<svg viewBox="0 0 360 ${y + 56}" role="img" aria-label="Code, checks on GitHub, security scan, review, copy on the server, check, live, with a way back to the previous version" style="display:block;width:100%;max-width:420px;margin:0 auto" ${FONT}>${body}</svg>`;
 }
-/** Crispr One in the middle, the connected apps around it. */
+/** Crispr One on top, the connected apps in two columns below it on one line down the middle. Each box is as wide as its text needs. */
 function hubSvg(names: string[]): string {
   const list = names.slice(0, 10);
-  const n = Math.max(list.length, 1);
-  const cx = 180;
-  const cy = 180;
-  const spokes = list
-    .map((t, i) => {
-      const a = (-Math.PI / 2) + (i * 2 * Math.PI) / n;
-      const x = cx + 118 * Math.cos(a);
-      const y = cy + 128 * Math.sin(a);
-      return `<path d="M${cx} ${cy} L${x.toFixed(1)} ${y.toFixed(1)}" stroke="#C9CFCF" stroke-width="2"/><rect x="${(x - 52).toFixed(1)}" y="${(y - 16).toFixed(1)}" width="104" height="32" rx="8" fill="#fff" stroke="#1FAE98" stroke-width="1.5"/><text x="${x.toFixed(1)}" y="${(y + 5).toFixed(1)}" text-anchor="middle" font-size="13" font-weight="600" fill="#0D1B1D">${esc(t)}</text>`;
-    })
-    .join('');
-  return `<svg viewBox="0 0 360 360" role="img" aria-label="Crispr One in the middle, connected to ${esc(list.join(', '))}" style="max-width:460px;margin:0 auto" font-family="Montserrat,Helvetica,Arial,sans-serif">${spokes}<circle cx="${cx}" cy="${cy}" r="46" fill="#0D1B1D"/><text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="14" font-weight="700" fill="#ECF2F1">Crispr</text><text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="14" font-weight="700" fill="#ECF2F1">One</text></svg>`;
+  const rowH = 46;
+  const top = 92;
+  const rows = Math.ceil(list.length / 2);
+  const wOf = (t: string): number => Math.min(165, Math.max(96, Math.round(t.length * 8.2 + 28)));
+  let body = '';
+  list.forEach((t, i) => {
+    const left = i % 2 === 0;
+    const w = wOf(t);
+    const y = top + Math.floor(i / 2) * rowH;
+    const x = left ? 168 - w : 192;
+    body += `<path d="M${left ? 168 : 180} ${y + 16} H${left ? 180 : 192}" stroke="#C9CFCF" stroke-width="2"/><rect x="${x}" y="${y}" width="${w}" height="32" rx="8" fill="#fff" stroke="#1FAE98" stroke-width="1.5"/><text x="${x + w / 2}" y="${y + 21}" text-anchor="middle" font-size="13" font-weight="600" fill="#0D1B1D">${esc(t)}</text>`;
+  });
+  const h = top + Math.max(rows, 1) * rowH;
+  return `<svg viewBox="0 0 360 ${h}" role="img" aria-label="Crispr One at the top, connected to ${esc(list.join(', '))}" style="display:block;width:100%;max-width:460px;margin:0 auto" ${FONT}><path d="M180 66 V${top + (rows - 1) * rowH + 16}" stroke="#C9CFCF" stroke-width="2"/>${body}<rect x="110" y="10" width="140" height="56" rx="12" fill="#0D1B1D"/><text x="180" y="43" text-anchor="middle" font-size="16" font-weight="700" fill="#ECF2F1">Crispr One</text></svg>`;
 }
 function ago(sec: number): string {
   const d = Math.floor(sec / 86400);
@@ -226,9 +220,48 @@ export function helpPage(v: Viewer): string {
   return render('help', { ...chrome(v, 'help'), body: c ? `Write to <a class="link" href="mailto:${esc(c)}">${esc(c)}</a>.` : 'Ask the club\'s administrators.' });
 }
 
-export function editPage(v: Viewer, o: { message?: string; ok?: boolean; photoEnabled?: boolean } = {}): string {
-  return render('edit', { ...chrome(v, 'account'), photoEnabled: !!o.photoEnabled, noPhotoStore: !o.photoEnabled, hasPhoto: v.avatarV !== null, email: v.email, roleLabel: cap(topRole(v.roles)), message: o.message ?? '', messageColor: o.ok ? GOOD : BAD });
+export interface Profile { displayName: string; realName: string; rollNo: string | null; year: number | null; branch: string | null; bio: string | null; github: string | null }
+const studyLine = (p: Pick<Profile, 'year' | 'branch'>): string => (p.year && p.branch ? `Year ${studyYear(p.year)} · ${p.branch.toUpperCase()} · admitted ${p.year}` : '');
+
+export function accountPage(v: Viewer, o: { prefs: Record<'n1' | 'n2' | 'n3', boolean>; hasPassword: boolean; hasMfa: boolean; profile: Profile; places: Place[]; limit: number; installUrl: string | null; otherApps: { name: string; href: string }[]; message?: string }): string {
+  const sw = (on: boolean) => ({ on: String(on), left: on ? '23px' : '3px', track: on ? GOOD : '#C9CFCF' });
+  const labels: [string, string, 'n1' | 'n2'][] = [['token_changes', 'Token changes', 'n1'], ['upload_reviews', 'Upload reviews', 'n2']];
+  const used = usedPlaces(o.places);
+  return render('account', {
+    ...chrome(v, 'account'),
+    message: o.message ?? '',
+    displayName: o.profile.displayName,
+    realName: o.profile.realName,
+    rollNo: o.profile.rollNo ?? '',
+    studyLine: studyLine(o.profile),
+    email: v.email,
+    roleLabel: cap(topRole(v.roles)),
+    method: v.method,
+    passwordLabel: o.hasPassword ? 'Change' : 'Set',
+    mfaText: o.hasMfa ? 'Authenticator is on.' : 'A code from an app on your phone, asked at sign-in.',
+    mfaLabel: o.hasMfa ? 'Manage' : 'Set up',
+    placesText: `${used} of ${o.limit} places used. A browser takes one place.`,
+    places: o.places.map((p) => ({ handle: p.handle, label: p.label, kind: p.kind === 'device' ? 'Device (2 places)' : 'Browser', when: new Date(p.at).toISOString().slice(0, 10), current: p.current, canEnd: !p.current })),
+    installUrl: o.installUrl ?? '',
+    prefs: labels.map(([key, label, slot]) => ({ key: slot, label, ...sw(o.prefs[slot]) })),
+    hasOther: o.otherApps.length > 0,
+    otherApps: o.otherApps,
+  });
 }
+
+export function editPage(v: Viewer, o: { message?: string; ok?: boolean; photoEnabled?: boolean; profile: Profile }): string {
+  return render('edit', { ...chrome(v, 'account'), photoEnabled: !!o.photoEnabled, noPhotoStore: !o.photoEnabled, hasPhoto: v.avatarV !== null, message: o.message ?? '', messageColor: o.ok ? GOOD : BAD, bio: o.profile.bio ?? '', github: o.profile.github ?? '', realName: o.profile.realName });
+}
+
+export function peoplePage(v: Viewer, p: Profile & { sub: string; avatarV: number | null }): string {
+  return render('people', { ...chrome(v, 'none'), title: p.displayName, displayName: p.displayName, realName: p.realName, rollNo: p.rollNo ?? '', studyLine: studyLine(p), bio: p.bio ?? '', github: p.github ?? '', avatar: avatarHtml({ sub: p.sub, avatarV: p.avatarV, name: p.displayName }) });
+}
+
+export function choosePage(o: { csrf: string; places: Place[]; limit: number; installUrl: string | null; message: string }): string {
+  return render('choose', { csrf: o.csrf, limit: o.limit, message: o.message, installUrl: o.installUrl ?? '', places: o.places.map((p) => ({ handle: p.handle, label: p.label, kind: p.kind === 'device' ? 'Device (2 places)' : 'Browser', when: new Date(p.at).toISOString().slice(0, 10) })) });
+}
+
+export const devicePage = (): string => render('device', {});
 
 /** Shown on the sign-in page and in the welcome mail while TRIAL_MODE=1 (setup stage, operator's condition P1c). go-live-check fails while it is on. */
 export const TRIAL_TEXT = 'Trial: your data will be deleted before the official start.';

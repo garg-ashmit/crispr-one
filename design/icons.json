@@ -1,8 +1,1 @@
-{
- "content-portal": "<path d=\"M4 5h7v14H4zM13 5h7v14h-7z\"></path><circle cx=\"20\" cy=\"19\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>",
- "moderation": "<path d=\"M5 12l5 5l9-10\"></path><circle cx=\"19\" cy=\"7\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>",
- "authbahn": "<path d=\"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5h5\"></path><circle cx=\"17\" cy=\"12\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>",
- "files": "<path d=\"M3 6h6l2 2h10v11H3z\"></path><circle cx=\"21\" cy=\"8\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>",
- "git": "<path d=\"M7 4v16M7 14c6 0 10-2 10-7\"></path><circle cx=\"17\" cy=\"6\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>",
- "hosting": "<path d=\"M4 4h16v7H4zM4 13h16v7H4zM8 7.5h3\"></path><circle cx=\"16\" cy=\"7.5\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>"
-}
+{"content-portal": "<path d=\"M4 5h7v14H4zM13 5h7v14h-7z\"></path><circle cx=\"20\" cy=\"19\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "moderation": "<path d=\"M5 12l5 5l9-10\"></path><circle cx=\"19\" cy=\"7\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "authbahn": "<path d=\"M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5h5\"></path><circle cx=\"17\" cy=\"12\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "files": "<path d=\"M3 6h6l2 2h10v11H3z\"></path><circle cx=\"21\" cy=\"8\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "git": "<path d=\"M7 4v16M7 14c6 0 10-2 10-7\"></path><circle cx=\"17\" cy=\"6\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "hosting": "<path d=\"M4 4h16v7H4zM4 13h16v7H4zM8 7.5h3\"></path><circle cx=\"16\" cy=\"7.5\" r=\"1.8\" fill=\"#1FAE98\" stroke=\"none\"></circle>", "techpulse": "<path d=\"M3 12h4l3-8 4 16 3-8h4\"></path>"}

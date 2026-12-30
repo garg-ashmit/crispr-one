@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Too many places · Crispr One</title><link rel="stylesheet" href="/assets/app.css"></head><body>
+<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px"><div style="width:100%;max-width:480px;display:flex;flex-direction:column;gap:16px">
+  <a class="brand" href="/info"><img src="/assets/logo-on-light.png" alt="">Crispr One</a>
+  <h1 class="t" style="font-size:26px;line-height:34px">You are signed in in {{limit}} places already</h1>
+  <p class="lead" style="font-size:14px;line-height:22px">Choose one to sign out. Then this sign-in continues. Nothing is ended without your choice.</p>
+  <sc-if value="{{message}}"><div role="status" class="note">{{message}}</div></sc-if>
+  <sc-for list="{{places}}" as="p"><form method="post" action="/auth/choose" class="card line" style="margin:0;background:#fff"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="handle" value="{{p.handle}}">
+    <div><b>{{p.label}}</b><span class="fine" style="display:block">{{p.kind}} · since {{p.when}}</span></div><button class="btn" type="submit" style="min-height:44px">Sign out this one</button></form></sc-for>
+  <sc-if value="{{installUrl}}"><p class="fine">Are all these browsers on one computer? <a class="link" href="{{installUrl}}" rel="noopener">Install AuthBahn</a> and switch to device limits.</p></sc-if>
+</div></div></body></html>
