@@ -289,6 +289,11 @@ describe('the portal, signed in through our own provider', () => {
     const tag = String(css.headers.etag);
     expect(tag).toMatch(/^"[\w-]{22}"$/);
     expect((await app.inject({ method: 'GET', url: '/assets/app.css', headers: { 'if-none-match': tag } })).statusCode).toBe(304);
+    const home = (await (await portalLogin(app, DEV_USERS[0].id)).b.req('GET', '/help')).body;
+    expect(home).toMatch(/href="\/assets\/app\.css\?v=[0-9a-f]{10}"/); // a new release is a new address
+    expect(home).toMatch(/src="\/assets\/ui\.js\?v=[0-9a-f]{10}"/);
+    expect((await app.inject({ method: 'GET', url: '/assets/app.css?v=abc' })).statusCode).toBe(200);
+    expect((await (await portalLogin(app, DEV_USERS[0].id)).b.req('GET', '/docs')).body).not.toContain('Apps running');
     expect(css.body).toMatch(/\.field input\.hide\{width:1px;/);
     expect((await app.inject({ method: 'GET', url: '/assets/logo-on-light.png' })).headers['cache-control']).toContain('max-age');
   });

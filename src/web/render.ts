@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,5 +83,19 @@ function expand(src: string, scope: Scope): string {
 export function render(name: string, data: Scope): string {
   const t = templates.get(name);
   if (!t) throw new Error(`no template ${name}`);
-  return expand(t, data);
+  return versioned(expand(t, data));
 }
+
+/**
+ * Style sheets and scripts are linked with a short fingerprint of their content (/assets/app.css?v=...). A new release is a new address, so a phone that
+ * kept an older copy of the style sheet can never mix it with the new page.
+ */
+const fingerprints = new Map<string, string>();
+const versioned = (html: string): string =>
+  html.replace(/\b(href|src)="\/assets\/([\w.-]+\.(?:css|js))"/g, (m, attr: string, file: string) => {
+    const a = assets.get(file);
+    if (!a) return m;
+    let v = fingerprints.get(file);
+    if (!v) fingerprints.set(file, (v = createHash('sha256').update(a.data).digest('hex').slice(0, 10)));
+    return `${attr}="/assets/${file}?v=${v}"`;
+  });
