@@ -38,7 +38,7 @@ const provider = createProvider({
 const store = cfg.s3 ? new S3Store(cfg.s3) : undefined;
 if (cfg.devSeed) await seedDevData(identity, ledger);
 const web = (a: Parameters<typeof registerWeb>[0]) =>
-  registerWeb(a, { issuer: cfg.issuer, sessions: cfg.sessions, identity, ledger, valkey, provider, devFakeLogin: cfg.devFakeLogin, google: cfg.google, ...(cfg.mfaKey ? { mfaKey: cfg.mfaKey } : {}), ...(cfg.mail ? { mailer: new Mailer(cfg.mail) } : {}), devLoginAllow: cfg.devLoginAllow, sharedAddresses: cfg.sharedAddresses, tokenExemptRoles: cfg.tokenExemptRoles, store, envName: cfg.envName });
+  registerWeb(a, { exportSources: cfg.exportSources, jwks: cfg.oidcJwks, issuer: cfg.issuer, sessions: cfg.sessions, identity, ledger, valkey, provider, devFakeLogin: cfg.devFakeLogin, google: cfg.google, ...(cfg.mfaKey ? { mfaKey: cfg.mfaKey } : {}), ...(cfg.mail ? { mailer: new Mailer(cfg.mail) } : {}), devLoginAllow: cfg.devLoginAllow, sharedAddresses: cfg.sharedAddresses, tokenExemptRoles: cfg.tokenExemptRoles, store, envName: cfg.envName });
 
 const pub = buildApp('public', { logLevel: cfg.logLevel, checks, outbox: ledger, web, trustProxy: cfg.trustProxy, publicApi: (a) => registerInboxApi(a, { identity, jwks: cfg.oidcJwks, issuer: cfg.issuer }) });
 const internal = buildApp('internal', {

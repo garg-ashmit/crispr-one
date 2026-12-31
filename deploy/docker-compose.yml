@@ -81,6 +81,7 @@ x-app-env: &app-env
   AUTHBAHN_WEB_URL: ${AUTHBAHN_WEB_URL:-}
   MODERATOR_PORTAL_URL: ${MODERATOR_PORTAL_URL:-}
   VANIKA_URL: ${VANIKA_URL:-}
+  EXPORT_SOURCES: ${EXPORT_SOURCES:-}
   AUTHBAHN_INSTALL_URL: ${AUTHBAHN_INSTALL_URL:-}
   # AuthBahn's public key (PEM; write line breaks as \n) that checks the device-link ticket. Unset: device linking is off.
   AUTHBAHN_DEVICE_PUBLIC_KEY: ${AUTHBAHN_DEVICE_PUBLIC_KEY:-}

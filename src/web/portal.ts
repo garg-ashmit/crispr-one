@@ -14,6 +14,7 @@ import { checkTicket, describeBrowser, DEVICE_LINK_DAYS, endSessions, handleOf, 
 import { DEFAULT_SESSIONS, lifetimesOf, maxSessionsOf, type SessionPolicy } from '../sessionPolicy.js';
 import { appUrl } from './apps.js';
 import { zip } from './dataExport.js';
+import { APP_TITLES, collectExports, exportToken } from './exportApps.js';
 import { cleanMood } from '../people.js';
 import { registerHelp } from './help.js';
 import { registerSend } from './send.js';
@@ -49,6 +50,11 @@ export interface WebContext {
   /** Session lifetimes and browser limits (settings); the defaults are the operator's values. */
   sessions?: SessionPolicy;
   issuer: string;
+  /** Apps that add their data to "Download my data", and the key that signs our request to them. */
+  exportSources?: import('./exportApps.js').ExportSource[];
+  jwks?: { keys: object[] };
+  /** Test seam for the calls to the apps. */
+  exportFetch?: typeof fetch;
   identity: Pool;
   ledger: Pool;
   valkey: Redis;
@@ -849,18 +855,29 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
         cursor = page.next;
       }
       const json = (v: unknown) => Buffer.from(JSON.stringify(v, null, 2), 'utf8');
-      const files = [
+      const files: Array<{ name: string; data: Buffer }> = [
         { name: 'profile.json', data: json({ ...profile, sign_in_methods: ids.rows, notification_settings: prefs }) },
         { name: 'tokens.json', data: json({ balance: await balance(ctx.ledger, s.sub), history: rows }) },
         { name: 'inbox.json', data: json(notices.items) },
         { name: 'security-log.json', data: json(audits.rows) },
-        { name: 'README.txt', data: Buffer.from('Everything Crispr One holds about you, made ' + new Date().toISOString() + '.\nOther apps keep their own data; ask them separately.\n') },
       ];
+      const srcs = ctx.exportSources ?? [];
+      const answers = srcs.length && ctx.jwks ? await collectExports(srcs, s.sub, await exportToken(ctx.jwks, ctx.issuer), ctx.exportFetch) : [];
+      const title = (a: string): string => APP_TITLES[a] ?? a;
+      for (const a of answers) if (a.ok && a.data) files.push({ name: `${a.app}/data.json`, data: a.data });
+      const failed = answers.filter((a) => !a.ok);
+      files.push({ name: 'README.txt', data: Buffer.from(
+        `Everything Crispr One holds about you, made ${new Date().toISOString()}.\n\ncrispr-one/ ... this app (profile, tokens, inbox, security log, photo).\n` +
+        answers.filter((a) => a.ok).map((a) => `${a.app}/data.json ... ${title(a.app)}\n`).join('') +
+        (failed.length ? `\nDid not answer:\n${failed.map((a) => `${title(a.app)} did not answer. Try again later.\n`).join('')}` : '') +
+        `\nGame Lobbies and TechPulse keep nothing here or are added later.\n`) });
+      for (const f of files) if (!f.name.includes('/') && f.name !== 'README.txt') f.name = `crispr-one/${f.name}`;
       if (avatarKey && ctx.store) {
         const obj = await ctx.store.get(avatarKey);
-        if (obj) files.push({ name: 'photo.webp', data: Buffer.from(obj.body as Buffer) });
+        if (obj) files.push({ name: 'crispr-one/photo.webp', data: Buffer.from(obj.body as Buffer) });
       }
-      await audit('data.exported', s.sub);
+      await audit('data.exported', s.sub, { apps_failed: failed.map((a) => a.app) });
+      if (failed.length) await ctx.valkey.del(`export:${s.sub}`); // the hour counts only after a complete download
       return reply.header('Content-Disposition', 'attachment; filename="crispr-one-my-data.zip"').type('application/zip').send(zip(files));
     } catch (e) {
       await ctx.valkey.del(`export:${s.sub}`); // a failed attempt does not use up the hour

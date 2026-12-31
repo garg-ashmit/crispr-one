@@ -1,3 +1,4 @@
+import { parseExportSources } from './web/exportApps.js';
 export interface Config {
   port: number;
   internalPort: number;
@@ -24,6 +25,8 @@ export interface Config {
   devLoginAllow: string[];
   /** SHARED_ADDRESSES: addresses that many people come through (AuthBahn's tunnel). Sign-in limits are per attempt and per account there, not per address. */
   sharedAddresses: string[];
+  /** Apps asked for "Download my data" (EXPORT_SOURCES, a list of app=address). */
+  exportSources: import('./web/exportApps.js').ExportSource[];
   /** Which proxies' X-Forwarded-* headers to trust. false = none (direct exposure): the peer address is the socket address. */
   trustProxy: boolean | string[];
   /** Roles that stand outside the token system. */
@@ -110,6 +113,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     devSeed: env.DEV_SEED === '1',
     devLoginAllow,
     sharedAddresses,
+    exportSources: parseExportSources(env.EXPORT_SOURCES),
     trustProxy: env.TRUST_PROXY ? env.TRUST_PROXY.split(',').map((x) => x.trim()).filter(Boolean) : false,
     tokenExemptRoles: (env.TOKEN_EXEMPT_ROLES ?? 'teacher').split(',').map((r) => r.trim()).filter(Boolean),
     ...checkedClients(parseClients(env.OIDC_CLIENTS), parseServiceClients(env.SERVICE_CLIENTS)),
