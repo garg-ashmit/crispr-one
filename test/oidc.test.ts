@@ -131,6 +131,8 @@ describe('tokens for every category of dummy user', () => {
 
       const { payload: id } = await jwtVerify(tokens.id_token, keys, { issuer: ISSUER, audience: 'dev-client' });
       expect(id).toMatchObject({ sub: u.id, name: u.name, email: u.email, email_verified: true, roles: [...u.roles], nonce: 'n1' });
+      expect(id.real_name).toBeTruthy(); // our own clients get the real name (scope profile)
+      expect(typeof at.auth_time).toBe('number'); // and the access token says when the person really signed in
       const staff = role === 'moderator';
       expect(id.acr).toBe(staff ? 'urn:crisper:mfa' : undefined);
       expect(id.amr).toEqual(staff ? ['otp'] : undefined);

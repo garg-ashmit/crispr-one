@@ -108,6 +108,7 @@ export function createProvider(o: ProviderOptions): Provider {
     2,
   );
 
+  const ownClients = new Set<string>([PORTAL_CLIENT, ...(o.devClients ? ['dev-client'] : []), ...(o.extraClients ?? []).map((c) => c.client_id)]);
   const provider = new Provider(o.issuer, {
     adapter: valkeyAdapter(o.valkey) as never,
     clients,
@@ -123,7 +124,7 @@ export function createProvider(o: ProviderOptions): Provider {
       sid: null,
       // A claim only reaches the ID token if a requested scope maps to it, so the authentication-context claims ride on openid.
       openid: ['sub', 'sid', 'auth_time', 'acr', 'amr'],
-      profile: ['name'],
+      profile: ['name', 'real_name'],
       email: ['email', 'email_verified'],
       roles: ['roles'],
     },
@@ -201,16 +202,19 @@ export function createProvider(o: ProviderOptions): Provider {
       const from = e?.AuthorizationCode ?? e?.RefreshToken;
       const acr = typeof from?.acr === 'string' && from.acr ? from.acr : undefined;
       const amr = Array.isArray(from?.amr) && from.amr.every((x) => typeof x === 'string') ? (from.amr as string[]) : undefined;
-      return { email: acct.email, roles: acct.roles, ...(acr ? { acr } : {}), ...(amr?.length ? { amr } : {}) };
+      const authTime = typeof (from as { authTime?: unknown } | undefined)?.authTime === 'number' ? (from as { authTime: number }).authTime : undefined;
+      return { email: acct.email, roles: acct.roles, ...(authTime ? { auth_time: authTime } : {}), ...(acr ? { acr } : {}), ...(amr?.length ? { amr } : {}) };
     },
     findAccount: async (ctx: unknown, id: string) => {
       const acct = await loadUser(o.identity, id);
       if (!acct) return undefined;
       // Left on the request for the refresh-token lifetime above (the token endpoint always calls findAccount before it issues a token).
       if (ctx && typeof ctx === 'object') { (ctx as { crisperStaff?: boolean; crisperAdmin?: boolean }).crisperStaff = acct.roles.some((r) => r === 'moderator' || r === 'admin'); (ctx as { crisperAdmin?: boolean }).crisperAdmin = acct.roles.includes('admin'); }
+      // real_name (scope profile) only goes to our own clients, never to one we did not register ourselves.
+      const own = ownClients.has((ctx as { oidc?: { client?: { clientId?: string } } } | undefined)?.oidc?.client?.clientId ?? '');
       return {
         accountId: id,
-        claims: async () => ({ sub: id, name: acct.name, email: acct.email, email_verified: true, roles: acct.roles }),
+        claims: async () => ({ sub: id, name: acct.name, ...(own ? { real_name: acct.realName } : {}), email: acct.email, email_verified: true, roles: acct.roles }),
       };
     },
   } as never);
@@ -220,15 +224,16 @@ export function createProvider(o: ProviderOptions): Provider {
 
 interface User {
   name: string;
+  realName: string;
   email: string;
   roles: string[];
 }
 
 export async function loadUser(pool: Pool, id: string): Promise<User | undefined> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return undefined;
-  const { rows } = await pool.query<{ display_name: string; email: string; roles: string[] }>(
-    `SELECT display_name, email, roles FROM users WHERE id = $1 AND status = 'active'`,
+  const { rows } = await pool.query<{ display_name: string; real_name: string | null; email: string; roles: string[] }>(
+    `SELECT display_name, real_name, email, roles FROM users WHERE id = $1 AND status = 'active'`,
     [id],
   );
-  return rows[0] ? { name: rows[0].display_name, email: String(rows[0].email), roles: rows[0].roles } : undefined;
+  return rows[0] ? { name: rows[0].display_name, realName: rows[0].real_name ?? rows[0].display_name, email: String(rows[0].email), roles: rows[0].roles } : undefined;
 }

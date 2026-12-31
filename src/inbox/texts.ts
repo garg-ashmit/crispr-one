@@ -31,6 +31,7 @@ export const PRODUCERS: Record<string, string> = {
   'token.earned': 'crisper-one',
   'token.spent': 'crisper-one',
   'user.registered': 'crisper-one',
+  'user.renamed': 'crisper-one',
   'rental.lifecycle_changed': 'rental-service',
 };
 export const EVENT_TYPES = Object.keys(PRODUCERS);
@@ -62,12 +63,24 @@ function rental(userId: string, d: Data, links: Links): NewNotice | null {
   const what = words(clean(d.backend, 40)) || 'rental';
   const base = { userId, link: orNull(links.rental), switch: null } as const;
   const make = (kind: string, title: string, body: string): NewNotice => ({ ...base, kind, title, body });
+  // Reasons that tell the member something specific, whatever the state says (Rentals 0.5.0).
+  const NEWS: Record<string, [string, string, string]> = {
+    hours_60_left: ['rental_hours_low', 'Your Linux instance has 60 minutes left this week', 'Your free hours for this week are nearly used up.'],
+    hours_10_left: ['rental_hours_low', 'Your Linux instance has 10 minutes left this week', 'Your free hours for this week are almost gone.'],
+    queue_turn: ['rental_queue_turn', 'It is your turn', 'It is your turn. Start your service within 15 minutes.'],
+    copy_ready: ['rental_copy_ready', 'Your download is ready', `Your ${what} download is ready. Open Rentals to get it.`],
+    update_failed: ['rental_update_failed', `The automatic update of your ${what} failed`, 'Your website was not changed. Open Rentals to see what happened.'],
+  };
+  const news = NEWS[reason];
+  if (news) return make(news[0], news[1], news[2]);
   switch (state) {
     case 'expiring':
       if (reason === 'data_deleted_soon') {
         const d2 = day(d.delete_after);
         return make('rental_expiring', `Your ${what} data will be deleted`, d2 ? `Your data is deleted on ${d2}.` : 'Your data will be deleted soon.');
       }
+      // A reason we do not know gets a neutral text: never "stops soon, extend it" for news that is not about time or tokens.
+      if (reason && !['time_running_out', 'balance_low', 'no_tokens'].includes(reason)) return make('rental_news', `News about your ${what}`, 'Open Rentals to see what changed.');
       return make('rental_expiring', `Your ${what} rental stops soon`, 'Time or tokens are running out. Extend it or add tokens to keep it running.');
     case 'stopped': {
       if (reason === 'stopped_by_member' || reason === 'account_closed') return null;

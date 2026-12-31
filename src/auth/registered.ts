@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 
 const PRODUCER = 'crisper-one';
@@ -28,4 +28,11 @@ export async function announceRegistered(identity: Pool, ledger: Pool, userId: s
   };
   const r = await ledger.query('INSERT INTO outbox (id, type, aggregate_id, seq, payload) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [id, 'user.registered', userId, Date.now(), JSON.stringify(payload)]);
   return (r.rowCount ?? 0) > 0;
+}
+
+/** Queues user.renamed when a person chose a new stage name, so apps that keep a copy of the name can update it. One event per change. */
+export async function announceRenamed(ledger: Pool, userId: string, displayName: string): Promise<void> {
+  const id = randomUUID();
+  const payload = { id, type: 'user.renamed', version: 1, occurred_at: new Date().toISOString(), producer: PRODUCER, data: { user_id: userId, display_name: displayName } };
+  await ledger.query('INSERT INTO outbox (id, type, aggregate_id, seq, payload) VALUES ($1,$2,$3,$4,$5)', [id, 'user.renamed', userId, Date.now(), JSON.stringify(payload)]);
 }

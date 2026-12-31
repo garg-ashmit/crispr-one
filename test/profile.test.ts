@@ -84,6 +84,21 @@ describe('real name and public profile', () => {
     expect(u).toMatchObject({ real_name: 'Ina Renamed', display_name: 'Inaa', bio: 'Hello there', github_url: 'https://github.com/ina-dev' });
   });
 
+  it('a stage name belongs to one person (case ignored, real names count too) and a change queues user.renamed', async () => {
+    const tag = randomUUID().slice(0, 6);
+    const e1 = `bt25cse${Math.floor(Math.random() * 900) + 100}@example.edu`;
+    const one = await signIn(e1, `Real One ${tag}`);
+    const two = await signIn(`bt25ece${Math.floor(Math.random() * 900) + 100}@example.edu`, `Real Two ${tag}`);
+    const send = async (x: typeof one, name: string) => x.b.req('POST', '/account/edit', { csrf: csrfOf((await x.b.req('GET', '/account/edit')).body), displayName: name, bio: '', github: '' });
+    expect((await send(one, `Star ${tag}`)).statusCode).toBe(302);
+    const dup = await send(two, `star ${tag}`);
+    expect(dup.statusCode).toBe(409);
+    expect(dup.body).toContain('Someone already uses that name');
+    expect((await send(two, `REAL one ${tag}`)).statusCode).toBe(409); // another person's real name is taken too
+    const ev = await ledger.query(`SELECT payload FROM outbox WHERE type = 'user.renamed' AND aggregate_id = $1`, [(await userOf(e1)).id]);
+    expect(ev.rows.map((r) => r.payload.data.display_name)).toEqual([`Star ${tag}`]);
+  });
+
   it('shows /people/<roll> to signed-in people only, without e-mail, tokens or sessions; name-style accounts have none', async () => {
     const e = `bt25ece${String(Math.floor(Math.random() * 900) + 100)}@example.edu`;
     const a = await signIn(e, 'Pat Person');

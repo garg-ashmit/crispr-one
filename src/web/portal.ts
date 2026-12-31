@@ -23,7 +23,7 @@ import { getPrefs, PREF_KEYS, setPref, tilesFor, type PrefSlot, type Tile } from
 import { isTokenExempt } from '../ledger/exempt.js';
 import { ipAllowed, parseAllowList } from './net.js';
 import { resolveGoogleAccount } from './accounts.js';
-import { announceRegistered } from '../auth/registered.js';
+import { announceRegistered, announceRenamed } from '../auth/registered.js';
 import { BadCursorError, listNotices, markAllRead, markRead, unreadCount } from '../inbox/store.js';
 import { completeFlow, discover, GoogleSignInError, startFlow, type GoogleSettings } from './google.js';
 import { normalizeEmail } from '../auth/email.js';
@@ -956,7 +956,19 @@ export async function registerWeb(app: FastifyInstance, ctx: WebContext): Promis
     if (bio.length > 280 || github === undefined) {
       return reply.code(400).type('text/html').send(editPage(s, { message: bio.length > 280 ? 'The bio can have at most 280 characters.' : 'Use a link like https://github.com/your-name.', photoEnabled: !!ctx.store, profile: { ...(await loadProfile(s.sub)), bio, github: ghRaw } }));
     }
-    await ctx.identity.query('UPDATE users SET display_name = $2, bio = $3, github_url = $4, updated_at = now() WHERE id = $1', [s.sub, name, bio || null, github ? `https://github.com/${github}` : null]);
+    const before = (await ctx.identity.query<{ display_name: string }>('SELECT display_name FROM users WHERE id = $1', [s.sub])).rows[0]?.display_name;
+    const renamed = before !== undefined && before !== name;
+    // A stage name belongs to one person: not another stage name, not anyone's real name (case does not matter).
+    if (renamed && (await ctx.identity.query('SELECT 1 FROM users WHERE id <> $1 AND (lower(display_name) = lower($2) OR lower(real_name) = lower($2)) LIMIT 1', [s.sub, name])).rowCount) {
+      return reply.code(409).type('text/html').send(editPage(s, { message: 'Someone already uses that name. Choose another stage name.', photoEnabled: !!ctx.store, profile: await loadProfile(s.sub) }));
+    }
+    try {
+      await ctx.identity.query('UPDATE users SET display_name = $2, bio = $3, github_url = $4, updated_at = now() WHERE id = $1', [s.sub, name, bio || null, github ? `https://github.com/${github}` : null]);
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') return reply.code(409).type('text/html').send(editPage(s, { message: 'Someone already uses that name. Choose another stage name.', photoEnabled: !!ctx.store, profile: await loadProfile(s.sub) }));
+      throw e;
+    }
+    if (renamed) await announceRenamed(ctx.ledger, s.sub, name).catch((err) => req.log.error({ err }, 'user.renamed could not be queued'));
     await ctx.identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1, 'profile.update', $2, '{}')`, [s.sub, s.sub]);
     await ctx.valkey.set(`portal:session:${s.id}`, JSON.stringify({ ...stripView(s), name }), 'KEEPTTL');
     return reply.redirect('/account/edit?saved=1');

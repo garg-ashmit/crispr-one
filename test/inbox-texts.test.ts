@@ -44,6 +44,15 @@ describe('notice texts', () => {
       expect(rent('expiring', r)).toMatchObject({ kind: 'rental_expiring', link: 'https://rent.example', switch: null });
       expect(rent('expiring', r)!.title).toContain('stops soon');
     });
+    it.each([['hours_60_left', '60 minutes'], ['hours_10_left', '10 minutes'], ['queue_turn', 'your turn'], ['copy_ready', 'download is ready'], ['update_failed', 'update']])('news: %s', (r, word) => {
+      expect(rent('active', r)!.title.toLowerCase()).toContain(word);
+      expect(rent('active', r)!.link).toBe('https://rent.example');
+    });
+    it('queue_turn says 15 minutes; an unknown reason is neutral and never "stops soon"', () => {
+      expect(rent('active', 'queue_turn')!.body).toContain('15 minutes');
+      const n = rent('expiring', 'something_new')!;
+      expect(n.title + n.body).not.toMatch(/stops soon|Extend/);
+    });
     it('expiring: data_deleted_soon names the day', () => {
       expect(rent('expiring', 'data_deleted_soon', { delete_after: '2027-02-03T10:00:00Z' })!.body).toBe('Your data is deleted on 3 February 2027.');
     });

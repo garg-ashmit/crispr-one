@@ -231,6 +231,12 @@ describe('help form', () => {
     return b.a.inject({ method: 'POST', url: '/help', headers: { host: 'localhost:18080', cookie: b.cookieHeader(), 'content-type': `multipart/form-data; boundary=${boundary}` }, payload: Buffer.concat(parts) });
   }
 
+  it('/help?category=feature opens the form with "feature" chosen; an unknown category changes nothing', async () => {
+    const me = await signIn(`${roll()}@example.edu`, 'Help Chooser');
+    expect((await me.b.req('GET', '/help?category=feature')).body).toMatch(/<option value="feature" selected>/);
+    expect((await me.b.req('GET', '/help?category=zzz')).body).not.toMatch(/<option value="[a-z]+" selected>/);
+  });
+
   it('sends text with files at once; files wait for the scan; refuses bad files, a bad menu choice and a sixth request a day', async () => {
     const me = await signIn(`${roll()}@example.edu`, 'Help Seeker');
     const csrf = csrfOf((await me.b.req('GET', '/help')).body);

@@ -49,7 +49,9 @@ export function registerHelp(app: FastifyInstance, ctx: HelpCtx, h: HelpHelpers)
   app.get('/help', async (req, reply) => {
     const s = await h.session(req, reply);
     if (!s) return reply;
-    return reply.type('text/html').send(await show(s));
+    // /help?category=feature (or bug, feedback) opens the form with that kind already chosen; anything else changes nothing.
+    const cat = String((req.query as { category?: string } | undefined)?.category ?? '');
+    return reply.type('text/html').send(await show(s, Object.hasOwn(HELP_TYPES, cat) ? { form: { type: cat } } : {}));
   });
 
   // Up to 5 files of up to 50 MB: this route (only) takes a large body, and reads it as a stream: each file goes to the bucket while it arrives, so a file

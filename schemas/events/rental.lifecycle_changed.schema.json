@@ -50,7 +50,8 @@
           ]
         },
         "reason": {
-          "type": "string"
+          "type": "string",
+          "description": "why: stopped_by_member, account_closed, time_used_up, no_tokens, platform_stopped, admin:<text>, data_deleted_soon, delete_requested, hours_60_left, hours_10_left, queue_turn, copy_ready, update_failed. A reason that is not known gets a neutral notice."
         },
         "delete_after": {
           "type": "string",
