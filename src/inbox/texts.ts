@@ -31,7 +31,6 @@ export const PRODUCERS: Record<string, string> = {
   'token.earned': 'crisper-one',
   'token.spent': 'crisper-one',
   'user.registered': 'crisper-one',
-  'user.renamed': 'crisper-one',
   'rental.lifecycle_changed': 'rental-service',
 };
 export const EVENT_TYPES = Object.keys(PRODUCERS);
