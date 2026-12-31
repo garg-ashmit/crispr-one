@@ -71,9 +71,9 @@ async function token(sub: string, o: { acr?: string | null; aud?: string; exp?: 
   return jwt.sign(await keyOf());
 }
 let idem = 0;
-async function call(method: 'GET' | 'POST', url: string, tok: string | null, body?: unknown, headers: Record<string, string> = {}) {
+async function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, tok: string | null, body?: unknown, headers: Record<string, string> = {}) {
   return app.inject({
-    method, url, headers: { ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...(method === 'POST' ? { 'idempotency-key': `k${++idem}-${randomUUID()}`, 'content-type': 'application/json' } : {}), ...headers },
+    method, url, headers: { ...(tok ? { authorization: `Bearer ${tok}` } : {}), ...(method !== 'GET' ? { 'idempotency-key': `k${++idem}-${randomUUID()}`, 'content-type': 'application/json' } : {}), ...headers },
     ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
   });
 }
@@ -478,5 +478,60 @@ describe('app buttons (S12): on, or "Coming soon"', () => {
       for (const [k, v] of [['RENTAL_URL', keep.rent], ['VANIKA_URL', keep.vanika]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       await identity.query('DELETE FROM app_switches');
     }
+  });
+});
+
+describe('own app buttons (S13) and staff sign-ins (S14)', () => {
+  it('admins add, change and remove their own buttons with the authenticator code; platform buttons cannot be changed; logged with before and after', async () => {
+    const admin = await user(['admin'], { factor: true });
+    const t = await token(admin.id);
+    const good = { name: 'Chess club', text: 'Play chess on campus.', link: 'https://chess.example.org', icon: 'files', state: 'on' };
+    expect((await call('POST', '/v1/staff/apps', t, good)).json().code).toBe('code_wrong'); // no code
+    await fresh(admin.id);
+    expect((await call('POST', '/v1/staff/apps', t, { ...good, link: 'http://chess.example.org', code: codeOf(admin.id) })).statusCode).toBe(422);
+    await fresh(admin.id);
+    expect((await call('POST', '/v1/staff/apps', t, { ...good, icon: 'no-such-icon', code: codeOf(admin.id) })).statusCode).toBe(422);
+    await fresh(admin.id);
+    const made = await call('POST', '/v1/staff/apps', t, { ...good, code: codeOf(admin.id) });
+    expect(made.statusCode, made.body).toBe(201);
+    const id = made.json().id as string;
+    expect(made.json()).toMatchObject({ name: 'Chess club', text: 'Play chess on campus.', link: 'https://chess.example.org', icon: 'files', state: 'on', own: true });
+    expect((await tilesFor(identity, ['student'])).find((x) => x.slug === id)).toMatchObject({ soon: false, url: 'https://chess.example.org', name: 'Chess club' });
+    const list = (await call('GET', '/v1/staff/apps', t)).json().items as { id: string; own: boolean; text: string }[];
+    expect(list.find((x) => x.id === id)).toMatchObject({ own: true });
+    expect(list.find((x) => x.id === 'rentals')).toMatchObject({ own: false });
+    await fresh(admin.id);
+    const ch = await call('PATCH', `/v1/staff/apps/${id}`, t, { state: 'soon', name: 'Chess', code: codeOf(admin.id) });
+    expect(ch.json()).toMatchObject({ name: 'Chess', state: 'soon', link: 'https://chess.example.org' });
+    expect((await tilesFor(identity, ['student'])).find((x) => x.slug === id)).toMatchObject({ soon: true, url: null }); // a button without a link
+    await fresh(admin.id);
+    expect((await call('PATCH', '/v1/staff/apps/rentals', t, { name: 'x', code: codeOf(admin.id) })).json().code).toBe('not_own');
+    await fresh(admin.id);
+    expect((await call('DELETE', `/v1/staff/apps/${id}`, t, { code: codeOf(admin.id) })).statusCode).toBe(200);
+    expect((await tilesFor(identity, ['student'])).find((x) => x.slug === id)).toBeUndefined();
+    const logs = (await identity.query(`SELECT action, detail FROM audit_log WHERE actor = $1 AND action LIKE 'app.%' AND action <> 'app.switch' ORDER BY id`, [admin.id])).rows;
+    expect(logs.map((l) => l.action)).toEqual(['app.add', 'app.change', 'app.remove']);
+    expect(logs[1].detail.before.name).toBe('Chess club');
+    expect(logs[1].detail.after.name).toBe('Chess');
+  });
+
+  it('sign-ins of staff: admin only, newest first, result ok, code_wrong or locked, in pages', async () => {
+    const admin = await user(['admin'], { factor: true });
+    const mod = await user(['moderator'], { name: 'Mo Derator' });
+    const ins = (action: string, who: string, detail: object) => identity.query(`INSERT INTO audit_log (actor, action, target, detail) VALUES ($1::uuid, $2, $1::text, $3)`, [who, action, JSON.stringify(detail)]);
+    const ua = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
+    await ins('mfa.failed', mod.id, { ua, ip: '203.0.113.7' });
+    await ins('mfa.locked', mod.id, { ua, ip: '203.0.113.7' });
+    await ins('signin.mfa', mod.id, { ua, ip: '203.0.113.8', staff: true });
+    const t = await token(admin.id);
+    expect((await call('GET', '/v1/staff/sign-ins', await token(mod.id))).statusCode).toBe(403);
+    const r = (await call('GET', '/v1/staff/sign-ins?limit=2', t)).json();
+    expect(r.items.map((i: { result: string }) => i.result)).toEqual(['ok', 'locked']);
+    expect(r.items[0]).toMatchObject({ person: { role: 'moderator' }, address: '203.0.113.8' });
+    expect(r.items[0].browser).toContain('Chrome');
+    expect(r.next_cursor).toBeTruthy();
+    const r2 = (await call('GET', `/v1/staff/sign-ins?limit=2&cursor=${r.next_cursor}`, t)).json();
+    expect(r2.items[0].result).toBe('code_wrong');
+    expect((await call('GET', '/v1/staff/sign-ins?cursor=zzz', t)).statusCode).toBe(400);
   });
 });

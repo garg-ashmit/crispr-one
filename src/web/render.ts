@@ -19,6 +19,8 @@ for (const f of readdirSync(path.join(ROOT, 'partials'))) templates.set(f.replac
 /** Inner SVG markup per icon key (taken from the design). Unknown keys get the generic app icon. */
 const icons = JSON.parse(readFileSync(path.join(ROOT, 'icons.json'), 'utf8')) as Record<string, string>;
 const GENERIC = '<rect x="4" y="4" width="7" height="7"></rect><rect x="13" y="4" width="7" height="7"></rect><rect x="4" y="13" width="7" height="7"></rect><circle cx="17" cy="17" r="1.8" fill="#1FAE98" stroke="none"></circle>';
+/** The names of our icon set (an admin picks one for a new app button). */
+export const ICON_NAMES: readonly string[] = Object.keys(icons);
 export const icon = (key: string, size: number): string =>
   `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#4A4A4A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[key] ?? GENERIC}</svg>`;
 

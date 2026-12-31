@@ -1,10 +1,12 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { hit } from '../auth/limits.js';
 import { hasSecondFactor } from '../auth/mfa.js';
 import { HELP_APPS, helpAppName, serveHeaders } from '../help/files.js';
 import type { ObjectStore } from '../storage/store.js';
 import { APP_META, appSwitches, appUrl } from '../web/apps.js';
+import { describeBrowser } from '../web/places.js';
+import { ICON_NAMES } from '../web/render.js';
 import { adminBook } from '../ledger/transfer.js';
 import { checkCode, decodeCursor, encodeCursor, person, problem, makeAuth, topRole, withIdempotency, UUID, type StaffDeps } from './common.js';
 import { audit, notify } from './notify.js';
@@ -330,6 +332,35 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
     });
   });
 
+  // ---- S14: sign-ins of staff (admin only). Read from the append-only audit log: 90 days, nobody can delete a line. ----
+  app.get<{ Querystring: Record<string, string> }>('/v1/staff/sign-ins', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    // the cursor is the number of the last line seen (the audit log numbers its lines)
+    const raw = req.query.cursor;
+    const after = raw ? Buffer.from(String(raw), 'base64url').toString('utf8') : null;
+    if (after !== null && !/^\d{1,18}$/.test(after)) return problem(reply, req, 400, 'invalid_request', 'The request is not valid.');
+    const n = limit(req.query.limit);
+    const { rows } = await d.identity.query(
+      `SELECT a.id, a.at, a.action, a.detail, u.real_name, u.display_name, u.roles
+         FROM audit_log a JOIN users u ON u.id = a.actor
+        WHERE a.at > now() - interval '90 days'
+          AND ((a.action = 'signin.mfa' AND a.detail->>'staff' = 'true') OR (a.action IN ('mfa.failed', 'mfa.locked') AND u.roles && ARRAY['moderator','admin']))
+          AND ($1::bigint IS NULL OR a.id < $1::bigint)
+        ORDER BY a.id DESC LIMIT $2`,
+      [after, n + 1],
+    );
+    const page = rows.slice(0, n);
+    const last = page[page.length - 1];
+    const items = page.map((r) => ({
+      at: (r.at as Date).toISOString(),
+      person: { real_name: r.real_name ?? r.display_name, role: topRole(r.roles as string[]) },
+      result: r.action === 'signin.mfa' ? 'ok' : r.action === 'mfa.failed' ? 'code_wrong' : 'locked',
+      browser: describeBrowser(String((r.detail as { ua?: string }).ua ?? '')), address: String((r.detail as { ip?: string }).ip ?? ''),
+    }));
+    return reply.send({ items, next_cursor: rows.length > n && last ? Buffer.from(String(last.id)).toString('base64url') : null });
+  });
+
   // ---- the app buttons (S12): on, or "Coming soon" (not a link). Only the button changes; the app keeps running. ----
   const appRows = async () => {
     const sw = await appSwitches(d.identity);
@@ -338,10 +369,79 @@ export async function registerStaffApi(app: FastifyInstance, d: StaffApiDeps): P
       return { id, name: m.name, state: (sw.get(id) ?? (has ? 'on' : 'soon')) as 'on' | 'soon', has_address: has };
     });
   };
+  const ownRow = (r: { slug: string; name: string; description: string; icon: string; url: string | null; status: string }) =>
+    ({ id: r.slug, name: r.name, state: r.status === 'live' ? 'on' : 'soon', has_address: !!r.url, text: r.description, link: r.url, icon: r.icon, own: true });
+  const OWN_COLS = 'slug, name, description, icon, url, status';
   app.get('/v1/staff/apps', async (req, reply) => {
     const s = await auth(req, reply, 'admin');
     if (!s) return reply;
-    return reply.send({ items: await appRows() });
+    const own = (await d.identity.query(`SELECT ${OWN_COLS} FROM service_tiles WHERE own ORDER BY created_at`)).rows;
+    const known = (await appRows()).map((a) => ({ ...a, text: APP_META[a.id]!.description, link: appUrl(process.env, APP_META[a.id]!.env), icon: APP_META[a.id]!.icon ?? a.id, own: false }));
+    return reply.send({ items: [...known, ...own.map(ownRow)] });
+  });
+  // S13: admins add, change and remove their own buttons. Every call needs the authenticator code and is logged with before and after.
+  const readApp = (b: Record<string, unknown>, partial: boolean) => {
+    const out: { name?: string; text?: string; link?: string; icon?: string; state?: 'on' | 'soon' } = {};
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '').slice(0, max + 1);
+    // eslint-disable-next-line no-control-regex
+    const bad = (v: string, max: number) => !v || v.length > max || /[\u0000-\u001f\u007f]/.test(v);
+    if (!partial || b.name !== undefined) { const v = str(b.name, 40); if (bad(v, 40)) return 'The name needs 1 to 40 characters.'; out.name = v; }
+    if (!partial || b.text !== undefined) { const v = str(b.text, 140); if (bad(v, 140)) return 'The text needs 1 to 140 characters.'; out.text = v; }
+    if (!partial || b.link !== undefined) {
+      const v = typeof b.link === 'string' ? b.link.trim() : '';
+      let ok = false;
+      try { const u = new URL(v); ok = u.protocol === 'https:' && !!u.hostname && v.length <= 300; } catch { /* not an address */ }
+      if (!ok) return 'The link must be an https address.';
+      out.link = v;
+    }
+    if (!partial || b.icon !== undefined) { const v = typeof b.icon === 'string' ? b.icon : ''; if (!ICON_NAMES.includes(v)) return 'Choose an icon from our set.'; out.icon = v; }
+    if (b.state !== undefined || !partial) { const v = b.state ?? 'on'; if (v !== 'on' && v !== 'soon') return 'The state is "on" or "soon".'; out.state = v; }
+    return out;
+  };
+  app.post<{ Body: Record<string, unknown> }>('/v1/staff/apps', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      if (!(await checkCode(d, req, reply, s, body(req).code))) return { refused: true };
+      const v = readApp(body(req), false);
+      if (typeof v === 'string') return refuse(problem(reply, req, 422, 'invalid_request', v));
+      if (Number((await d.identity.query('SELECT count(*) AS n FROM service_tiles WHERE own')).rows[0].n) >= 30) return refuse(problem(reply, req, 409, 'too_many', 'There are already 30 own buttons. Remove one first.'));
+      const id = `app-${randomBytes(4).toString('hex')}`;
+      const status = v.state === 'soon' ? 'coming_soon' : 'live';
+      const r = await d.identity.query(`INSERT INTO service_tiles (slug, name, description, icon, url, status, own, sort_order) VALUES ($1,$2,$3,$4,$5,$6,true,200) RETURNING ${OWN_COLS}`, [id, v.name, v.text, v.icon, v.link, status]);
+      await audit(d.identity, s.id, 'app.add', id, { before: null, after: ownRow(r.rows[0]) });
+      return { status: 201, body: ownRow(r.rows[0]) };
+    });
+  });
+  app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>('/v1/staff/apps/:id', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      if (!(await checkCode(d, req, reply, s, body(req).code))) return { refused: true };
+      const cur = (await d.identity.query(`SELECT ${OWN_COLS}, own FROM service_tiles WHERE slug = $1`, [req.params.id])).rows[0];
+      if (!cur && !Object.hasOwn(APP_META, req.params.id)) return refuse(problem(reply, req, 404, 'not_found', 'There is no such app.'));
+      if (!cur?.own) return refuse(problem(reply, req, 409, 'not_own', 'This button belongs to the platform. Only buttons you added can be changed.'));
+      const v = readApp(body(req), true);
+      if (typeof v === 'string') return refuse(problem(reply, req, 422, 'invalid_request', v));
+      const status = v.state ? (v.state === 'soon' ? 'coming_soon' : 'live') : cur.status;
+      const r = await d.identity.query(`UPDATE service_tiles SET name = $2, description = $3, icon = $4, url = $5, status = $6, updated_at = now() WHERE slug = $1 AND own RETURNING ${OWN_COLS}`,
+        [req.params.id, v.name ?? cur.name, v.text ?? cur.description, v.icon ?? cur.icon, v.link ?? cur.url, status]);
+      await audit(d.identity, s.id, 'app.change', req.params.id, { before: ownRow(cur), after: ownRow(r.rows[0]) });
+      return { status: 200, body: ownRow(r.rows[0]) };
+    });
+  });
+  app.delete<{ Params: { id: string }; Body: Record<string, unknown> }>('/v1/staff/apps/:id', async (req, reply) => {
+    const s = await auth(req, reply, 'admin');
+    if (!s) return reply;
+    return withIdempotency(d, req, reply, s, body(req), async () => {
+      if (!(await checkCode(d, req, reply, s, body(req).code))) return { refused: true };
+      const cur = (await d.identity.query(`SELECT ${OWN_COLS}, own FROM service_tiles WHERE slug = $1`, [req.params.id])).rows[0];
+      if (!cur && !Object.hasOwn(APP_META, req.params.id)) return refuse(problem(reply, req, 404, 'not_found', 'There is no such app.'));
+      if (!cur?.own) return refuse(problem(reply, req, 409, 'not_own', 'This button belongs to the platform. Only buttons you added can be removed.'));
+      await d.identity.query('DELETE FROM service_tiles WHERE slug = $1 AND own', [req.params.id]);
+      await audit(d.identity, s.id, 'app.remove', req.params.id, { before: ownRow(cur), after: null });
+      return { status: 200, body: { id: req.params.id, deleted: true } };
+    });
   });
   app.post<{ Params: { id: string }; Body: { state?: string } }>('/v1/staff/apps/:id', async (req, reply) => {
     const s = await auth(req, reply, 'admin');

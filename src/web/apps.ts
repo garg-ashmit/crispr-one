@@ -64,8 +64,8 @@ export function appUrl(env: NodeJS.ProcessEnv, name: string): string | null {
  * A tile is shown if it is not hidden and the user has one of its required roles (admins see them all).
  */
 export async function tilesFor(pool: Pool, roles: readonly string[]): Promise<Tile[]> {
-  const { rows } = await pool.query<Omit<Tile, 'accent' | 'soon'> & { required_roles: string[] }>(
-    `SELECT slug, name, description, icon, url, status, required_roles, show_in_nav AS "showInNav", data_label AS "dataLabel", data_url AS "dataUrl"
+  const { rows } = await pool.query<Omit<Tile, 'accent' | 'soon'> & { required_roles: string[]; own: boolean }>(
+    `SELECT slug, name, description, icon, url, status, own, required_roles, show_in_nav AS "showInNav", data_label AS "dataLabel", data_url AS "dataUrl"
        FROM service_tiles WHERE status <> 'hidden' ORDER BY sort_order, name`,
   );
   const isAdmin = roles.includes('admin');
@@ -74,10 +74,15 @@ export async function tilesFor(pool: Pool, roles: readonly string[]): Promise<Ti
   const have = new Set(all.map((r) => r.slug));
   // Known apps that have no row yet come after the others.
   for (const [slug, m] of Object.entries(APP_META)) {
-    if (!have.has(slug)) all.push({ slug, name: m.name, description: m.description, icon: m.icon ?? slug, url: null, status: 'coming_soon', required_roles: slug === 'moderation' ? ['moderator'] : [], showInNav: false, dataLabel: null, dataUrl: null });
+    if (!have.has(slug)) all.push({ slug, name: m.name, description: m.description, icon: m.icon ?? slug, url: null, status: 'coming_soon', own: false, required_roles: slug === 'moderation' ? ['moderator'] : [], showInNav: false, dataLabel: null, dataUrl: null });
   }
   const out: Tile[] = [];
   for (const r of all) {
+    if (r.own) { // a button an admin made (S13): its own address, shown also as "Coming soon"
+      const soon = r.status !== 'live' || !r.url;
+      out.push({ ...r, accent: DEFAULT_ACCENT, url: soon ? null : r.url, status: soon ? 'coming_soon' : 'live', soon });
+      continue;
+    }
     const m = APP_META[r.slug];
     const fromSetting = m ? appUrl(process.env, m.env) : null;
     const address = fromSetting ?? (r.status === 'live' ? r.url : null);
