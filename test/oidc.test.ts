@@ -221,7 +221,7 @@ describe('the portal, signed in through our own provider', () => {
     return { b, home: home.res };
   }
 
-  const APPS = { CONTENT_PORTAL_URL: 'https://course.example.org', RENTAL_URL: 'https://rent.example.org', CAMPUS_DROP_URL: 'https://drop.example.org', TECHPULSE_URL: 'https://tp.example.org', CAMPUS_GIT_URL: 'https://git.example.org', AUTHBAHN_WEB_URL: 'https://ab.example.org', MODERATOR_PORTAL_URL: 'https://mod.example.org' };
+  const APPS = { CONTENT_PORTAL_URL: 'https://course.example.org', RENTAL_URL: 'https://rent.example.org', CAMPUS_DROP_URL: 'https://drop.example.org', TECHPULSE_URL: 'https://tp.example.org', AUTHBAHN_WEB_URL: 'https://ab.example.org', MODERATOR_PORTAL_URL: 'https://mod.example.org' };
   beforeAll(() => { Object.assign(process.env, APPS); });
   afterAll(() => { for (const k of Object.keys(APPS)) delete process.env[k]; });
 
@@ -239,7 +239,7 @@ describe('the portal, signed in through our own provider', () => {
       const e = expected[role]!;
       if (e.balance !== null) expect(home.body).toContain(`>${e.balance}<`);
       else expect(home.body).toContain('You are never limited by tokens');
-      for (const t of ['Course portal', 'AuthBahn', 'Git', 'Rentals', 'Campus Drop', 'TechPulse']) expect(home.body).toContain(`<b>${t}</b>`);
+      for (const t of ['Course portal', 'AuthBahn', 'Rentals', 'Campus Drop', 'TechPulse']) expect(home.body).toContain(`<b>${t}</b>`);
       expect(home.body.includes('<b>Moderator portal</b>')).toBe(e.moderation); // staff only
       for (const t of ['Files', 'Game Lobbies']) expect(home.body).not.toContain(t); // no tile without a link ...
       expect(home.body).toContain('<b>Vanika</b>'); // ... except Vanika, which says "Coming soon" and is not a link
@@ -675,14 +675,12 @@ describe('clients written by deploy/make-clients.py', () => {
     expect(mk('').env).not.toContain('rental-portal');
     expect(mk('RENTAL_URL=http://rental.example\n').run.status).not.toBe(0); // https only
   });
-  it('campus-git (confidential), game-lobbies, campus-drop, techpulse and staff-hub (public, PKCE) are created only when their address is set, with offline_access for techpulse only', () => {
-    expect(mk('').env).not.toMatch(/campus-git|game-lobbies|campus-drop|techpulse|staff-hub/);
-    const { run, env } = mk('CAMPUS_GIT_URL=https://git.example.org\nGAME_LOBBIES_URL=https://games.example.org\nCAMPUS_DROP_URL=https://drop.example.org\nTECHPULSE_URL=https://news.example.org\nSTAFF_HUB_URL=https://staff.example.org\n');
+  it('game-lobbies, campus-drop, techpulse and staff-hub (public, PKCE) are created only when their address is set, with offline_access for techpulse only', () => {
+    expect(mk('').env).not.toMatch(/game-lobbies|campus-drop|techpulse|staff-hub/);
+    const { run, env } = mk('GAME_LOBBIES_URL=https://games.example.org\nCAMPUS_DROP_URL=https://drop.example.org\nTECHPULSE_URL=https://news.example.org\nSTAFF_HUB_URL=https://staff.example.org\n');
     expect(run.status, run.stderr).toBe(0);
     const oidc = JSON.parse(/OIDC_CLIENTS='(.*)'/.exec(env)![1]!) as Array<{ client_id: string; redirect_uris: string[]; post_logout_redirect_uris?: string[]; client_secret?: string; scope?: string }>;
     const get = (id: string) => oidc.find((c) => c.client_id === id)!;
-    expect(get('campus-git').redirect_uris).toEqual(['https://git.example.org/user/oauth2/crisper-one/callback']);
-    expect(get('campus-git').client_secret).toMatch(/^[0-9a-f]{64}$/);
     for (const [id, host] of [['game-lobbies', 'games'], ['campus-drop', 'drop'], ['techpulse', 'news']] as const) {
       expect(get(id).redirect_uris).toEqual([`https://${host}.example.org/auth/callback`]);
       expect(get(id).post_logout_redirect_uris).toEqual([`https://${host}.example.org/`]);
@@ -691,13 +689,12 @@ describe('clients written by deploy/make-clients.py', () => {
     expect(get('staff-hub').redirect_uris).toEqual(['https://staff.example.org/callback']);
     expect(get('staff-hub').post_logout_redirect_uris).toEqual(['https://staff.example.org/']);
     expect(get('staff-hub').client_secret).toBeUndefined();
-    for (const id of ['campus-git', 'game-lobbies', 'campus-drop', 'staff-hub']) expect(get(id).scope).toBe('openid profile email roles');
+    for (const id of ['game-lobbies', 'campus-drop', 'staff-hub']) expect(get(id).scope).toBe('openid profile email roles');
     expect(get('techpulse').scope).toBe('openid profile email roles offline_access'); // the one app that keeps a refresh token
     // the server's start-up check accepts them, and a scope it does not know is refused
     const base = { DATABASE_URL: 'x', LEDGER_DATABASE_URL: 'x', VALKEY_URL: 'x', OIDC_JWKS: '{"keys":[]}', OIDC_COOKIE_KEYS: 'k', OIDC_ISSUER: 'https://one.example.test' };
-    expect(loadConfig({ ...base, OIDC_CLIENTS: JSON.stringify(oidc) }).extraClients.map((c) => c.client_id)).toContain('campus-git');
+    expect(loadConfig({ ...base, OIDC_CLIENTS: JSON.stringify(oidc) }).extraClients.map((c) => c.client_id)).toContain('game-lobbies');
     expect(() => loadConfig({ ...base, OIDC_CLIENTS: JSON.stringify([{ ...get('techpulse'), scope: 'openid admin' }]) })).toThrow(/bad scope/);
-    expect(mk('CAMPUS_GIT_URL=http://git.example.org\n').run.status).not.toBe(0); // https only
     expect(mk('STAFF_HUB_URL=http://staff.example.org\n').run.status).not.toBe(0);
   });
   it('a name used twice is refused with a clear message, by the script and by the server start-up check', () => {

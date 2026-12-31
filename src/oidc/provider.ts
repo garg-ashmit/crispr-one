@@ -12,8 +12,6 @@ export const PORTAL_CLIENT = 'crisper-portal';
 export const RENTAL_AUDIENCE = 'urn:crisper:rental';
 export const RENTAL_SCOPE = 'rental:backend';
 export const RENTAL_CLIENT = 'rental-service';
-/** Campus Git (Forgejo) uses its access token for ONE thing: our own /oidc/me. It gets a plain (opaque) token that carries no audience, so it works at no other API, and it can never ask for one. */
-export const CAMPUS_GIT_CLIENT = 'campus-git';
 
 export interface ProviderOptions {
   issuer: string;
@@ -169,12 +167,10 @@ export function createProvider(o: ProviderOptions): Provider {
       resourceIndicators: {
         enabled: true,
         defaultResource: (_ctx: unknown, client: Parameters<typeof isService>[0] & { clientId?: string }) =>
-          (isService(client) ? LEDGER_AUDIENCE : client?.clientId === CAMPUS_GIT_CLIENT ? undefined : RESOURCE) as string,
+          (isService(client) ? LEDGER_AUDIENCE : RESOURCE) as string,
         useGrantedResource: () => true,
         // People get tokens for the platform API, services get tokens for the ledger, and never the other way round.
         getResourceServerInfo: (_ctx: unknown, indicator: string, client: Parameters<typeof isService>[0] & { clientId?: string }) => {
-          // Campus Git gets no audience at all, whatever it asks for: its token is opaque and no API accepts it.
-          if (client?.clientId === CAMPUS_GIT_CLIENT) throw new errors.InvalidTarget();
           // The rental backend audience belongs to ONE client. Everyone else, people included, gets invalid_target.
           if (indicator === RENTAL_AUDIENCE) {
             if (isService(client) && client?.clientId === RENTAL_CLIENT) {

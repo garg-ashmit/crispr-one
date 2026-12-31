@@ -11,7 +11,6 @@ and restart the app:
   RENTAL_URL            base address of the rental app, e.g. https://rental.example                                -> public client rental-portal
                         (redirect <url>/auth/callback, post-logout <url>/). Without it no client is created. (The SERVICE client of the rental
                         backend is a different one, `rental-service`: a name is used ONCE.)
-  CAMPUS_GIT_URL        base address of Campus Git (Forgejo), e.g. https://git.example.org                      -> CONFIDENTIAL client campus-git
                         (redirect <url>/user/oauth2/crisper-one/callback). Its token is opaque and works only at /oidc/me (no audience).
   GAME_LOBBIES_URL      https://games.example.org   -> public client game-lobbies    (redirect <url>/auth/callback, post-logout <url>/)
   CAMPUS_DROP_URL       https://drop.example.org    -> public client campus-drop     (redirect <url>/auth/callback, post-logout <url>/)
@@ -78,9 +77,6 @@ if rp:
 APP_SCOPE = 'openid profile email roles'
 # techpulse asks again every 50 minutes for blocked people and removed roles, so it keeps a refresh token; no other app has proved that it needs one
 SCOPE_OF = {'techpulse': APP_SCOPE + ' offline_access'}
-cg = base('CAMPUS_GIT_URL')
-if cg:
-    managed.append({'client_id': 'campus-git', 'redirect_uris': [cg + '/user/oauth2/crisper-one/callback'], 'client_secret': secret('campus-git'), 'scope': APP_SCOPE})
 for env_name, client_id in (('GAME_LOBBIES_URL', 'game-lobbies'), ('CAMPUS_DROP_URL', 'campus-drop'), ('TECHPULSE_URL', 'techpulse')):
     u = base(env_name)
     if u:

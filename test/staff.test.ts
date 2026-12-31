@@ -257,7 +257,6 @@ describe('help requests', () => {
     expect(ids(await call('GET', '/v1/staff/help?type=bug&status=open', ta))).not.toContain(secret);
     // S11: the filter "app" takes the short id; empty = all; an unknown id = an empty list, not an error; the answer names the apps
     expect(ids(await call('GET', '/v1/staff/help?app=rental-service', tm))).toContain(open);
-    expect(ids(await call('GET', '/v1/staff/help?app=campus-git', tm))).toEqual([]);
     expect((await call('GET', '/v1/staff/help?app=nonsense', tm)).json()).toMatchObject({ items: [] });
     expect(ids(await call('GET', '/v1/staff/help?app=', tm))).toContain(open);
     expect((await call('GET', '/v1/staff/help', tm)).json().apps).toContainEqual({ id: 'rental-service', name: 'Rentals' });

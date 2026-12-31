@@ -27,7 +27,6 @@ export const APP_META: Record<string, { env: string; name: string; description: 
   rentals: { env: 'RENTAL_URL', name: 'Rentals', description: 'Rent hosting for your app with tokens.', accent: '#A9854F', icon: 'hosting' },
   'campus-drop': { env: 'CAMPUS_DROP_URL', name: 'Campus Drop', description: 'Share files with people on campus.', accent: '#8274A8', icon: 'files' },
   techpulse: { env: 'TECHPULSE_URL', name: 'TechPulse', description: 'Tech news and posts from the club.', accent: '#A9687C', icon: 'techpulse' },
-  git: { env: 'CAMPUS_GIT_URL', name: 'Git', description: 'College git for your projects.', accent: '#B0705A' },
   authbahn: { env: 'AUTHBAHN_WEB_URL', name: 'AuthBahn', description: 'Campus access sessions. Spend tokens for time and speed.', accent: '#2E9C8B' },
   moderation: { env: 'MODERATOR_PORTAL_URL', name: 'Moderator portal', description: 'Review uploads, people and help requests.', accent: '#66706F' },
   // The only tile that is shown before it has an address: then it says "Coming soon".
